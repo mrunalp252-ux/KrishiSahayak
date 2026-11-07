@@ -42,14 +42,17 @@ app.set('trust proxy', 1);
 app.use(helmet({
   contentSecurityPolicy: false,
   crossOriginEmbedderPolicy: false,
+  frameguard: { action: 'sameorigin' },
+  noSniff: true,
+  referrerPolicy: { policy: 'strict-origin-when-cross-origin' }
 }));
 app.use(cors(corsOptions));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use(sanitize);
 app.use(requestLogger);
-app.use(apiLimiter);
-// Static files for uploads
+
+// Static files for uploads (unthrottled)
 app.use('/uploads', express.static(path.join(__dirname, appConfig.uploadDir)));
 
 // Serverless / Cloud DB connection assurance
@@ -93,8 +96,27 @@ app.get('/health', (req, res) => {
   });
 });
 
-// Mount API routes
-app.use('/api', require('./routes'));
+// Mount API routes with apiLimiter applied strictly to API endpoints
+app.use('/api', apiLimiter, require('./routes'));
+
+// Friendly top-level URL routes for web application
+const friendlyPages = [
+  'dashboard', 'login', 'register', 'forgot-password', 'reset-password',
+  'farms', 'crop-recommendation', 'farm-planner', 'ai-assistant',
+  'weather', 'market-prices', 'pests-diseases', 'fertilizer-guide',
+  'cultivation-guides', 'advisories', 'drought-support', 'schemes', 'notifications',
+  'profile', 'admin-dashboard', 'admin-crud', 'expert-dashboard'
+];
+
+friendlyPages.forEach(page => {
+  app.get(`/${page}`, (req, res) => {
+    const pageFile = path.join(frontendPath, 'pages', `${page}.html`);
+    if (fs.existsSync(pageFile)) {
+      return res.sendFile(pageFile);
+    }
+    res.sendFile(path.join(frontendPath, 'index.html'));
+  });
+});
 
 // Serve frontend pages (SPA fallback for HTML pages)
 app.get('/pages/*', (req, res) => {

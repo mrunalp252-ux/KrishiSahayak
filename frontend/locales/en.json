@@ -377,5 +377,22 @@
   "view_mandi_rates": "View Mandi Rates →",
   "ask_assistant": "Ask Assistant →",
   "plan_farm_tasks": "Plan Farm Tasks →",
-  "browse_library": "Browse Library →"
+  "browse_library": "Browse Library →",
+  "drought_status_note": "Drought and dry-spell preparedness",
+  "drought_title": "Drought Support & Action Center",
+  "drought_intro": "Use these steps during a dry spell. Drought declarations and relief eligibility vary by district and official government notification.",
+  "drought_weather_link": "Check local weather →",
+  "drought_actions_title": "Farm and livestock actions",
+  "drought_action_1": "Check the district forecast and soil moisture before sowing or re-sowing; ask the local KVK for crop-specific advice.",
+  "drought_action_2": "Save moisture with weed control and suitable mulch; prioritize limited irrigation for crop-critical stages.",
+  "drought_action_3": "Use drip or other efficient irrigation where available, and avoid wasting water on non-essential uses.",
+  "drought_action_4": "Keep drinking water, shade and fodder ready for livestock; record crop damage with dated photos.",
+  "drought_scheme_title": "Insurance, relief and water support",
+  "drought_scheme_note": "For insured crop loss, notify your insurer or official channel promptly and follow the current season rules. State relief is available only when the area and loss are officially approved.",
+  "drought_pmfby_link": "PMFBY crop insurance ↗",
+  "drought_relief_link": "Maharashtra relief & e-KYC ↗",
+  "drought_mhadbt_link": "MahaDBT farmer portal ↗",
+  "drought_schemes_link": "Browse schemes →",
+  "drought_verify_note": "Verify current crop notification, deadlines, eligibility and assistance with the official portal, insurer or Taluka Agriculture Office. No relief is guaranteed by this guide.",
+  "nav_drought_support": "Drought Support"
 }

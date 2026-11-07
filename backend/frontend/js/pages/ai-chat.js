@@ -141,7 +141,7 @@
                     message: text,
                     conversationId: this.conversationId,
                     language: lang
-                });
+                }, { timeout: 185000 });
 
                 if (loadingBubble) loadingBubble.remove();
 

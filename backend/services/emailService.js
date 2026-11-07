@@ -31,7 +31,8 @@ class EmailService {
     }
 
     async sendPasswordReset(email, token, frontendUrl) {
-        const url = `${frontendUrl}/reset-password?token=${token}`;
+        const baseUrl = (frontendUrl || 'http://localhost:5000').replace(/\/+$/, '');
+        const url = `${baseUrl}/reset-password?token=${token}`;
         const html = `<p>You requested a password reset. Click <a href="${url}">here</a> to reset your password.</p>`;
         return this.sendMail(email, 'Password Reset Request', html);
     }

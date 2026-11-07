@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Drought Support - Krishi Sahayak</title>
+  <meta name="description" content="Drought Support - practical help for dry spells and crop stress">
+  <link rel="stylesheet" href="/css/main.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/layout.css">
+  <link rel="stylesheet" href="/css/responsive.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-logo">🌱 Krishi Sahayak</div>
+            <nav class="sidebar-nav">
+        <div class="nav-section" data-i18n="nav_main">Main</div>
+        <a href="dashboard.html" class="nav-item" data-i18n="nav_dashboard">📊 Dashboard</a>
+        <a href="farms.html" class="nav-item" data-i18n="nav_farms">🌾 My Farms</a>
+        <a href="crop-recommendation.html" class="nav-item" data-i18n="nav_crops">🌱 Crop Recommendation</a>
+        <a href="farm-planner.html" class="nav-item" data-i18n="nav_planner">📅 Farm Planner</a>
+        <a href="ai-assistant.html" class="nav-item" data-i18n="nav_ai">🤖 AI Assistant</a>
+        <div class="nav-section" data-i18n="nav_information">Information</div>
+        <a href="weather.html" class="nav-item" data-i18n="nav_weather">🌤️ Weather</a>
+        <a href="market-prices.html" class="nav-item" data-i18n="nav_market">📈 Market Prices</a>
+        <a href="pests-diseases.html" class="nav-item" data-i18n="nav_pests">🐛 Pests & Diseases</a>
+        <a href="fertilizer-guide.html" class="nav-item" data-i18n="nav_fertilizer">🧪 Fertilizer Guide</a>
+        <a href="cultivation-guides.html" class="nav-item" data-i18n="nav_guides">📖 Cultivation Guides</a>
+        <a href="advisories.html" class="nav-item" data-i18n="nav_advisories">📢 Advisories</a>
+        <a href="drought-support.html" class="nav-item active" data-i18n="nav_drought_support">🌵 Drought Support</a>
+        <a href="schemes.html" class="nav-item" data-i18n="nav_schemes">🏛️ Government Schemes</a>
+        <div class="nav-section" data-i18n="nav_account">Account</div>
+        <a href="notifications.html" class="nav-item" data-i18n="nav_notifications">🔔 Notifications</a>
+        <a href="profile.html" class="nav-item" data-i18n="nav_profile">👤 Profile</a>
+        <div class="nav-section expert-only" data-i18n="nav_expert">Expert</div>
+        <a href="expert-dashboard.html" class="nav-item expert-only" data-i18n="nav_expert_dashboard">🎓 Expert Dashboard</a>
+        <div class="nav-section admin-only" data-i18n="nav_admin">Admin</div>
+        <a href="admin-dashboard.html" class="nav-item admin-only" data-i18n="nav_admin_dashboard">🛡️ Admin Dashboard</a>
+        <a href="admin-crud.html" class="nav-item admin-only" data-i18n="nav_admin_crud">📋 Manage Data</a>
+      </nav>
+      <div class="sidebar-footer">
+        <button class="logout-btn" id="logout-btn" data-i18n="logout">🚪 Logout</button>
+      </div>
+    </aside>
+
+    <div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+    <div class="main-wrapper">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="hamburger" id="hamburger">☰</button>
+          <h2 class="page-title" data-i18n="nav_drought_support">Drought Support</h2>
+        </div>
+        <div class="topbar-right">
+          <select class="language-selector" aria-label="Select Language">
+            <option value="en">EN</option>
+            <option value="mr">MR</option>
+            <option value="hi">HI</option>
+          </select>
+          <button class="theme-toggle" aria-label="Toggle Theme">🌙</button>
+          <a href="notifications.html" class="topbar-icon" style="text-decoration: none; position: relative;">
+            🔔<span class="notification-badge" style="display:none">0</span>
+          </a>
+          <a href="profile.html" class="avatar" id="topbar-avatar">U</a>
+        </div>
+      </header>
+
+            <main class="main-content">
+        <section class="card mb-4" aria-labelledby="drought-title" style="border-left:4px solid #d97706;">
+          <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:16px; flex-wrap:wrap;">
+            <div style="max-width:850px;">
+              <span class="badge" style="background:#fff7ed; color:#9a3412;" data-i18n="drought_status_note">Drought and dry-spell preparedness</span>
+              <h1 id="drought-title" style="font-size:1.4rem; margin:10px 0 6px;" data-i18n="drought_title">Drought Support & Action Center</h1>
+              <p class="text-secondary" style="margin:0 0 16px;" data-i18n="drought_intro">Use these steps during a dry spell. Drought declarations and relief eligibility vary by district and official government notification.</p>
+            </div>
+            <a class="btn btn-sm btn-primary" href="weather.html" data-i18n="drought_weather_link">Check local weather →</a>
+          </div>
+          <div class="grid-2" style="gap:16px;">
+            <div style="background:var(--surface-secondary, #f8fafc); border-radius:10px; padding:16px;">
+              <h2 style="font-size:1rem; margin:0 0 10px;" data-i18n="drought_actions_title">Farm and livestock actions</h2>
+              <ul style="margin:0; padding-left:20px; line-height:1.65;">
+                <li data-i18n="drought_action_1">Check the district forecast and soil moisture before sowing or re-sowing; ask the local KVK for crop-specific advice.</li>
+                <li data-i18n="drought_action_2">Save moisture with weed control and suitable mulch; prioritize limited irrigation for crop-critical stages.</li>
+                <li data-i18n="drought_action_3">Use drip or other efficient irrigation where available, and avoid wasting water on non-essential uses.</li>
+                <li data-i18n="drought_action_4">Keep drinking water, shade and fodder ready for livestock; record crop damage with dated photos.</li>
+              </ul>
+            </div>
+            <div style="background:var(--surface-secondary, #f8fafc); border-radius:10px; padding:16px;">
+              <h2 style="font-size:1rem; margin:0 0 10px;" data-i18n="drought_scheme_title">Insurance, relief and water support</h2>
+              <p style="line-height:1.55; margin:0 0 12px;" data-i18n="drought_scheme_note">For insured crop loss, notify your insurer or official channel promptly and follow the current season rules. State relief is available only when the area and loss are officially approved.</p>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <a class="btn btn-sm btn-outline" href="https://pmfby.gov.in/" target="_blank" rel="noopener noreferrer" data-i18n="drought_pmfby_link">PMFBY crop insurance ↗</a>
+                <a class="btn btn-sm btn-outline" href="https://rnr.maharashtra.gov.in/en/relief-and-rehabilitation-dbt/" target="_blank" rel="noopener noreferrer" data-i18n="drought_relief_link">Maharashtra relief & e-KYC ↗</a>
+                <a class="btn btn-sm btn-outline" href="https://mahadbt.maharashtra.gov.in/Farmer/Login/Login" target="_blank" rel="noopener noreferrer" data-i18n="drought_mhadbt_link">MahaDBT farmer portal ↗</a>
+              </div>
+              <small style="display:block; margin-top:12px; color:var(--text-secondary, #64748b);" data-i18n="drought_verify_note">Verify current crop notification, deadlines, eligibility and assistance with the official portal, insurer or Taluka Agriculture Office. No relief is guaranteed by this guide.</small>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script src="/js/utils.js"></script>
+  <script src="/js/api.js"></script>
+  <script src="/js/auth.js"></script>
+  <script src="/js/router.js"></script>
+  <script src="/js/i18n.js"></script>
+  <script src="/js/theme.js"></script>
+  <script src="/js/voice.js"></script>
+  <script src="/js/pages/advisories.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

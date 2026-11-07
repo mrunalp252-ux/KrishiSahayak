@@ -94,14 +94,16 @@ window.API = {
         return this.request(url, { method: 'GET' });
     },
 
-    async post(endpoint, data) {
+    async post(endpoint, data, requestOptions = {}) {
         if (data instanceof FormData) {
             return this.request(endpoint, {
+                ...requestOptions,
                 method: 'POST',
                 body: data
             });
         }
         return this.request(endpoint, {
+            ...requestOptions,
             method: 'POST',
             body: JSON.stringify(data)
         });

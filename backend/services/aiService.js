@@ -96,7 +96,9 @@ CRITICAL AGRICULTURAL SAFETY & CHEMICAL DIRECTIVES:
       'x-goog-api-key': apiKey
     };
 
-    const maxAttempts = 3;
+    const fallbackModels = [model, 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash']
+      .filter((candidate, index, models) => models.indexOf(candidate) === index);
+    const maxAttempts = Math.min(3, fallbackModels.length);
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const endpoint = `${baseUrl}/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
       try {
@@ -112,10 +114,10 @@ CRITICAL AGRICULTURAL SAFETY & CHEMICAL DIRECTIVES:
         }
         throw new Error('Invalid response structure from Gemini API');
       } catch (err) {
-        // If quota exhausted (429) on a model, attempt fallback to alternate supported flash model
-        if (err.response?.status === 429 && attempt < maxAttempts) {
-          const nextModel = model === 'gemini-3.8-flash' ? 'gemini-3.6-flash' : 'gemini-3.8-flash';
-          logger.warn(`Gemini model ${model} reached rate/quota limit. Retrying with ${nextModel}...`);
+        // Rotate models when quota limits or service overload make one unavailable.
+        if ([429, 503].includes(err.response?.status) && attempt < maxAttempts) {
+          const nextModel = fallbackModels[attempt];
+          logger.warn(`Gemini model ${model} returned ${err.response.status}. Retrying with ${nextModel}...`);
           model = nextModel;
           continue;
         }
