@@ -25,12 +25,38 @@
             const pestsContainer = document.getElementById('pests-container');
             const paginationEl = document.getElementById('pests-pagination');
 
+            const tabItems = Array.from(tabsContainer?.querySelectorAll('.tab-item') || []);
+            tabItems.forEach((tab, index) => {
+                tab.setAttribute('role', 'tab');
+                tab.setAttribute('tabindex', tab.classList.contains('active') ? '0' : '-1');
+                tab.setAttribute('aria-selected', tab.classList.contains('active') ? 'true' : 'false');
+                tab.addEventListener('keydown', e => {
+                    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+                    e.preventDefault();
+                    const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabItems.length - 1 : (index + (e.key === 'ArrowRight' ? 1 : tabItems.length - 1)) % tabItems.length;
+                    tabItems[next]?.click(); tabItems[next]?.focus();
+                });
+            });
+
+            const activateDoctor = () => {
+                const doctorTab = tabsContainer?.querySelector('[data-tab="plant-doctor"]');
+                if (!doctorTab) return;
+                doctorTab.click();
+                doctorContainer?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            };
+            if (window.location.hash === '#plant-doctor') requestAnimationFrame(activateDoctor);
+
             if (tabsContainer) {
                 tabsContainer.addEventListener('click', (e) => {
                     const tabEl = e.target.closest('.tab-item');
                     if (tabEl && tabEl.dataset.tab) {
                         tabsContainer.querySelectorAll('.tab-item').forEach(t => t.classList.remove('active'));
                         tabEl.classList.add('active');
+                        tabsContainer.querySelectorAll('.tab-item').forEach(t => {
+                            const active = t === tabEl;
+                            t.setAttribute('aria-selected', active ? 'true' : 'false');
+                            t.setAttribute('tabindex', active ? '0' : '-1');
+                        });
                         this.activeTab = tabEl.dataset.tab;
 
                         if (this.activeTab === 'plant-doctor') {
@@ -120,6 +146,27 @@
                 };
                 fileInput.addEventListener('change', selectFile);
                 cameraInput?.addEventListener('change', selectFile);
+
+                ['dragenter', 'dragover'].forEach(type => uploadZone.addEventListener(type, e => {
+                    e.preventDefault(); uploadZone.classList.add('is-dragover');
+                }));
+                ['dragleave', 'drop'].forEach(type => uploadZone.addEventListener(type, e => {
+                    e.preventDefault(); uploadZone.classList.remove('is-dragover');
+                }));
+                uploadZone.addEventListener('drop', e => {
+                    const file = e.dataTransfer?.files?.[0];
+                    if (!file) return;
+                    if (!/^image\/(jpeg|png|webp)$/.test(file.type)) {
+                        window.Utils?.showToast('Choose a JPEG, PNG, or WebP image.', 'warning'); return;
+                    }
+                    selectedFile = file;
+                    if (fileLabel) fileLabel.textContent = `Photo selected: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+                    if (previewImg && previewContainer) {
+                        const reader = new FileReader();
+                        reader.onload = re => { previewImg.src = re.target.result; previewContainer.style.display = 'block'; };
+                        reader.readAsDataURL(file);
+                    }
+                });
             }
 
             cameraBtn?.addEventListener('click', () => cameraInput?.click());

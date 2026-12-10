@@ -46,6 +46,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     // 7. Mobile Navigation
     setupMobileNav();
 
+    // 7a. Cross-page navigation and crop-care search
+    setupGlobalSearch();
+
     // 8. Page-specific init
     const moduleAliases = {
         'crop-recommendation': 'crops',
@@ -151,6 +154,61 @@ function setupMobileNav() {
             overlay.classList.remove('active');
         });
     }
+}
+
+function setupGlobalSearch() {
+    const topbar = document.querySelector('.topbar-right');
+    if (!topbar || document.querySelector('.global-search-trigger')) return;
+    const pages = [
+        ['Dashboard', 'Overview, reminders and farm activity', 'dashboard.html'],
+        ['My Farms', 'Fields, crops and farm records', 'farms.html'],
+        ['Crop recommendation', 'Find crops suited to soil and season', 'crop-recommendation.html'],
+        ['Farm planner', 'Farm diary, tasks and reminders', 'farm-planner.html'],
+        ['AI Assistant', 'Ask a farming question', 'ai-assistant.html'],
+        ['Weather', 'Local forecast and weather guidance', 'weather.html'],
+        ['Market prices', 'Crop prices and markets', 'market-prices.html'],
+        ['AI Plant Doctor', 'Photo based crop health assessment', 'pests-diseases.html#plant-doctor', 'scan photo diagnosis disease plant doctor leaf camera'],
+        ['Pests and diseases', 'Browse crop health information', 'pests-diseases.html', 'crop rice cotton wheat soybean tomato blight rust wilt pest insect disease'],
+        ['Fertilizer guide', 'Nutrient and fertilizer guidance', 'fertilizer-guide.html'],
+        ['Cultivation guides', 'Crop growing guides', 'cultivation-guides.html'],
+        ['Advisories', 'Agricultural updates and advisories', 'advisories.html'],
+        ['Drought Support', 'Drought readiness and farmer support', 'drought-support.html'],
+        ['Government Schemes', 'Browse available programs', 'schemes.html'],
+        ['Notifications', 'Alerts and account notifications', 'notifications.html'],
+        ['Profile', 'Account and preferences', 'profile.html']
+    ];
+    const trigger = document.createElement('button');
+    trigger.type = 'button'; trigger.className = 'global-search-trigger';
+    trigger.setAttribute('aria-label', 'Search farming tools and information');
+    trigger.innerHTML = '<span aria-hidden="true">⌕</span><span>Find anything</span><kbd>/</kbd>';
+    topbar.prepend(trigger);
+    const backdrop = document.createElement('div');
+    backdrop.className = 'global-search-backdrop'; backdrop.hidden = true;
+    backdrop.innerHTML = '<section class="global-search-dialog" role="dialog" aria-modal="true" aria-label="Search Krishi Sahayak"><input type="search" placeholder="Search crops, tools and information" aria-label="Search crops, tools and information"><div class="global-search-results" role="listbox"></div></section>';
+    document.body.append(backdrop);
+    const input = backdrop.querySelector('input');
+    const results = backdrop.querySelector('.global-search-results');
+    const render = () => {
+        const q = input.value.trim().toLocaleLowerCase();
+        const found = pages.filter(([title, hint, , keywords = '']) => !q || `${title} ${hint} ${keywords}`.toLocaleLowerCase().includes(q)).slice(0, 8);
+        results.replaceChildren();
+        if (!found.length) { const empty = document.createElement('p'); empty.className = 'text-secondary'; empty.textContent = 'No matching tools or pages. Try “weather”, “disease” or “market”.'; results.append(empty); return; }
+        found.forEach(([title, hint, href]) => {
+            const a = document.createElement('a'); a.className = 'global-search-result'; a.href = href; a.setAttribute('role', 'option');
+            const name = document.createElement('span'); name.textContent = title;
+            const detail = document.createElement('small'); detail.textContent = hint;
+            a.append(name, detail); results.append(a);
+        });
+    };
+    const close = () => { backdrop.hidden = true; trigger.focus(); };
+    const open = () => { backdrop.hidden = false; input.value = ''; render(); input.focus(); };
+    trigger.addEventListener('click', open);
+    input.addEventListener('input', render);
+    backdrop.addEventListener('click', e => { if (e.target === backdrop) close(); });
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && !backdrop.hidden) close();
+        if (e.key === '/' && backdrop.hidden && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) && !e.ctrlKey && !e.metaKey) { e.preventDefault(); open(); }
+    });
 }
 
 // Global store for page modules

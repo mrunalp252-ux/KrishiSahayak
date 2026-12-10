@@ -59,6 +59,11 @@
   .topbar-right .search-bar {
     display: none; /* Hide search on small screens or make it an icon */
   }
+  .topbar { padding-inline: .75rem; gap: .4rem; }
+  .topbar-right { gap: .6rem; }
+  .global-search-trigger { width: 38px; min-width: 38px; justify-content: center; padding: .35rem; }
+  .global-search-trigger > span:not(:first-child), .global-search-trigger kbd { display: none; }
+  .language-selector { padding: .3rem; }
 
   /* Table horizontal scroll */
   .table-responsive {
@@ -106,6 +111,13 @@
     padding: 0.5rem;
     font-size: 0.875rem;
   }
+  .topbar-right { gap: .35rem; }
+  .theme-toggle { font-size: 1rem; }
+  #plant-doctor-container > .card { padding: 1rem !important; }
+  #doctor-upload-zone { min-height: 165px; padding: 1rem !important; }
+  #doctor-submit-btn { width: 100%; }
+  #doctor-result-card a.btn { width: 100%; }
+  .global-search-backdrop { padding-top: 8vh; }
   
   .stat-card {
     flex-direction: column;

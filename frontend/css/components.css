@@ -2,7 +2,7 @@
 .card {
   background: var(--surface);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-sm);
   padding: 1.5rem;
   margin-bottom: 1.5rem;
 }
@@ -27,7 +27,7 @@
   align-items: center;
   justify-content: center;
   padding: 0.5rem 1rem;
-  border: none;
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   font-size: 1rem;
   font-weight: 500;
@@ -37,7 +37,7 @@
   gap: 0.5rem;
 }
 .btn-primary { background: var(--primary); color: #fff; }
-.btn-primary:hover { background: var(--primary-dark); }
+.btn-primary:hover { background: var(--primary-dark); transform: translateY(-1px); box-shadow: var(--shadow-md); }
 .btn-secondary { background: var(--bg-color); color: var(--text-primary); border: 1px solid var(--border-color); }
 .btn-secondary:hover { background: var(--border-color); }
 .btn-danger { background: var(--error); color: #fff; }
@@ -64,6 +64,7 @@
   border-color: var(--primary);
   box-shadow: 0 0 0 2px rgba(46, 125, 50, 0.2);
 }
+.form-control, .form-select { min-height: 46px; }
 textarea.form-control { resize: vertical; min-height: 100px; }
 .form-error { color: var(--error); font-size: 0.875rem; margin-top: 0.25rem; display: block; }
 
@@ -164,6 +165,76 @@ textarea.form-control { resize: vertical; min-height: 100px; }
 .text-sm { font-size: 0.875rem; }
 .font-weight-bold { font-weight: 600; }
 .pt-3 { padding-top: 1rem; }
+
+/* Krishi Sahayak product system */
+.card { border: 1px solid color-mix(in srgb, var(--border-color) 82%, transparent); transition: box-shadow var(--transition), border-color var(--transition), transform var(--transition); }
+.card:hover { border-color: #cbd4c8; box-shadow: var(--shadow-md); }
+.card-header { background: transparent; }
+.btn { min-height: 42px; font-weight: 600; letter-spacing: .005em; }
+.btn-secondary { border-color: var(--border-color); }
+.btn-secondary:hover, .btn-outline:hover { border-color: var(--primary-light); color: var(--primary-dark); background: #edf2eb; }
+.form-control, .form-select { border-radius: var(--radius-md); border-color: #cfd4cc; }
+.form-control:focus, .form-select:focus { box-shadow: 0 0 0 3px rgba(40,93,69,.14); }
+.tabs { gap: .35rem; border-color: var(--border-color); overflow-x: auto; }
+.tab-item { white-space: nowrap; border-radius: 6px 6px 0 0; transition: color var(--transition), background var(--transition); }
+.tab-item:hover { background: rgba(40,93,69,.06); }
+.tab-item.active { color: var(--primary-dark); border-bottom-color: var(--accent); }
+.stat-icon { background: #e8eee4; color: var(--primary-dark); border-radius: 10px; }
+.stat-card { border-left: 3px solid #a8b99d; }
+.stat-content h3 { font-variant-numeric: tabular-nums; }
+.chip, .badge { border-radius: 5px; }
+.search-bar .form-control { box-shadow: none; }
+
+/* Distinctive, keyboard-friendly Plant Doctor workspace */
+#plant-doctor-container { max-width: 1050px; margin-inline: auto; }
+#plant-doctor-container > .card {
+  background: var(--surface) !important;
+  border: 1px solid #cbd6c8 !important;
+  border-top: 4px solid var(--primary) !important;
+  box-shadow: 0 12px 32px rgba(31,67,48,.07);
+  padding: clamp(1.1rem, 3vw, 2rem);
+}
+#plant-doctor-container h3 { color: var(--primary-dark) !important; }
+#doctor-upload-zone {
+  position: relative;
+  min-height: 190px;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: .35rem;
+  padding: 1.5rem !important;
+  background: #f5f7f1 !important;
+  border: 1.5px dashed #8fa48c !important;
+  border-radius: 10px !important;
+  transition: background var(--transition), border-color var(--transition), box-shadow var(--transition);
+}
+#doctor-upload-zone:hover, #doctor-upload-zone:focus-visible, #doctor-upload-zone.is-dragover {
+  border-color: var(--primary) !important;
+  background: #edf3e9 !important;
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+#doctor-file-label { color: var(--primary-dark); }
+#doctor-preview-container img { max-height: min(320px, 42vh) !important; border-radius: 7px !important; border: 1px solid var(--border-color) !important; }
+#doctor-result-card { animation: result-arrive 260ms ease both; }
+#doctor-result-card > div { border-color: #cbd6c8 !important; border-radius: 10px !important; box-shadow: var(--shadow-sm) !important; }
+#doctor-submit-btn[disabled] { opacity: .78; cursor: progress; }
+#doctor-submit-btn[disabled] span::before { content: ''; display: inline-block; width: 13px; height: 13px; margin-right: 9px; vertical-align: -2px; border: 2px solid rgba(255,255,255,.5); border-top-color: #fff; border-radius: 50%; animation: doctor-spin .8s linear infinite; }
+.global-search-trigger { display: inline-flex; align-items: center; gap: .55rem; min-height: 38px; padding: .35rem .7rem; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-color); color: var(--text-secondary); cursor: pointer; font: inherit; }
+.global-search-trigger kbd { padding: 0 .3rem; border: 1px solid var(--border-color); border-radius: 3px; background: var(--surface); font: 12px var(--font-family); }
+.global-search-backdrop { position: fixed; inset: 0; z-index: 1200; display: grid; place-items: start center; padding: min(15vh, 110px) 1rem 1rem; background: rgba(21,34,26,.48); }
+.global-search-backdrop[hidden] { display: none !important; }
+.global-search-dialog { width: min(620px, 100%); overflow: hidden; border: 1px solid var(--border-color); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow-lg); animation: result-arrive 160ms ease both; }
+.global-search-dialog input { width: 100%; padding: 1.1rem 1.25rem; border: 0; border-bottom: 1px solid var(--border-color); background: transparent; color: var(--text-primary); font: 1.05rem var(--font-family); }
+.global-search-results { max-height: 55vh; overflow: auto; padding: .5rem; }
+.global-search-result { display: block; padding: .75rem .85rem; border-radius: 6px; color: var(--text-primary); }
+.global-search-result:hover, .global-search-result:focus-visible { background: #edf2eb; color: var(--primary-dark); }
+.global-search-result small { display: block; color: var(--text-secondary); }
+@keyframes doctor-spin { to { transform: rotate(360deg); } }
+@keyframes result-arrive { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
 
 /* Language selector */
 .language-selector {
