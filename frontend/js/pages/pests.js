@@ -247,7 +247,7 @@
                                           <li>${lang === 'mr' ? 'वरील यादीतून पिकाचे नाव निवडा आणि दिसणारी लक्षणे नोंदवा.' : (lang === 'hi' ? 'ऊपर से फसल का नाम चुनें और दिखने वाले लक्षण दर्ज करें।' : 'Select the crop name above and describe observed symptoms.')}</li>
                                         </ul>
                                     </div>
-                                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                                    <div data-speech-ignore="true" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
                                         <span style="font-size:0.85rem; color:#92400e;">${lang === 'mr' ? 'शंका असल्यास कृषी तज्ज्ञांशी संपर्क साधा:' : (lang === 'hi' ? 'संदेह होने पर कृषि विशेषज्ञ से पूछें:' : 'Escalate to human specialist:')}</span>
                                         <a href="expert-dashboard.html" class="btn btn-outline-primary" style="text-decoration:none;">${lang === 'mr' ? 'कृषी तज्ज्ञांना विचारा 🎓' : (lang === 'hi' ? 'कृषि विशेषज्ञ से पूछें 🎓' : 'Ask Agricultural Expert 🎓')}</a>
                                     </div>
@@ -316,7 +316,14 @@
                                 </div>
                             `;
                         }
-                        window.SpeechReader?.attach(resultCard, () => resultCard.innerText.replace(/^🔊\s*(Listen|ऐका|सुनें)\s*/, ''), lang);
+                        window.SpeechReader?.attach(resultCard, () => {
+                            if (window.SpeechReader?.extractElementText) {
+                                return window.SpeechReader.extractElementText(resultCard);
+                            }
+                            const copy = resultCard.cloneNode(true);
+                            copy.querySelectorAll('.speech-controls, button, .btn, [data-speech-ignore]').forEach(el => el.remove());
+                            return copy.innerText || copy.textContent || '';
+                        }, lang, { autoRead: true });
                     } catch (err) {
                         const cleanErr = window.Utils && window.Utils.cleanErrorMessage ? window.Utils.cleanErrorMessage(err.message) : err.message;
                         const escapedErr = window.Utils?.sanitizeHtml ? window.Utils.sanitizeHtml(cleanErr) : String(cleanErr).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

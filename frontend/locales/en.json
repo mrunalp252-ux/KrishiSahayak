@@ -261,6 +261,8 @@
   "assistant_prompt_weather": "Is it safe to spray before rain?",
   "assistant_prompt_market": "How do I compare today's market prices?",
   "assistant_voice_hint": "Speak and review the words here · edit before sending",
+  "assistant_auto_read": "Read new answers aloud automatically",
+  "assistant_speech_speed": "Speaking speed",
   "feat_weather": "Hyperlocal Weather",
   "feat_weather_desc": "Accurate 7-day forecast with agricultural advisories",
   "feat_market": "Real-time Mandi Prices",

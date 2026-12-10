@@ -152,6 +152,7 @@
             const text = input.value.trim();
             if (!text) return;
 
+            window.SpeechReader?.stop();
             input.value = '';
             this.appendMessage('user', text);
 
@@ -177,7 +178,7 @@
                     localStorage.setItem('aiConversationId', this.conversationId);
                 }
 
-                this.appendMessage('assistant', reply);
+                this.appendMessage('assistant', reply, { autoRead: true });
             } catch (err) {
                 if (loadingBubble) loadingBubble.remove();
                 const rawErr = err.message || 'Unable to process request';
@@ -271,7 +272,7 @@
                                     <li>${userLang === 'mr' ? 'पिकाचे नाव व लक्षणे लिहून विचारा.' : (userLang === 'hi' ? 'फसल का नाम व लक्षण लिखकर पूछें।' : 'Provide crop name and observed symptoms in text.')}</li>
                                 </ul>
                             </div>
-                            <div style="border-top:1px dashed #fcd34d; padding-top:8px; display:flex; justify-content:space-between; align-items:center;">
+                            <div data-speech-ignore="true" style="border-top:1px dashed #fcd34d; padding-top:8px; display:flex; justify-content:space-between; align-items:center;">
                                 <span style="font-size:0.8rem; color:#92400e;">${userLang === 'mr' ? 'कृषी तज्ज्ञांशी संपर्क साधायचा आहे का?' : (userLang === 'hi' ? 'कृषि विशेषज्ञ से पूछना चाहते हैं?' : 'Need a human agronomist?')}</span>
                                 <a href="expert-dashboard.html" class="btn btn-sm btn-outline-primary" style="text-decoration:none;">${userLang === 'mr' ? 'कृषी तज्ज्ञांना विचारा 🎓' : (userLang === 'hi' ? 'कृषि विशेषज्ञ से पूछें 🎓' : 'Ask Expert 🎓')}</a>
                             </div>
@@ -325,7 +326,7 @@
             }
         },
 
-        appendMessage(sender, text) {
+        appendMessage(sender, text, options = {}) {
             const container = document.getElementById('chat-messages') || document.getElementById('ai-messages');
             if (!container) return;
 
@@ -335,7 +336,7 @@
             // Format linebreaks cleanly
             bubble.textContent = text;
             bubble.style.whiteSpace = 'pre-wrap';
-            if (sender === 'assistant') window.SpeechReader?.attach(bubble, text);
+            if (sender === 'assistant') window.SpeechReader?.attach(bubble, text, undefined, { autoRead: options.autoRead === true });
             container.appendChild(bubble);
             container.scrollTop = container.scrollHeight;
         },
@@ -346,7 +347,14 @@
             const wrapper = document.createElement('div');
             wrapper.className = 'chat-bubble assistant';
             wrapper.innerHTML = html;
-            window.SpeechReader?.attach(wrapper, () => wrapper.innerText.replace(/^🔊\s*(Listen|ऐका|सुनें)\s*/, ''));
+            window.SpeechReader?.attach(wrapper, () => {
+                if (window.SpeechReader?.extractElementText) {
+                    return window.SpeechReader.extractElementText(wrapper);
+                }
+                const copy = wrapper.cloneNode(true);
+                copy.querySelectorAll('.speech-controls, button, .btn, [data-speech-ignore]').forEach(el => el.remove());
+                return copy.innerText || copy.textContent || '';
+            }, undefined, { autoRead: true });
             container.appendChild(wrapper);
             container.scrollTop = container.scrollHeight;
         },

@@ -76,7 +76,17 @@
             <h1 id="assistant-welcome-title" data-i18n="assistant_welcome">Your farming companion</h1>
             <p data-i18n="assistant_intro">Ask in English, Marathi or Hindi. Share what you see in the field and get practical next steps.</p>
           </div>
-          <div class="assistant-languages" aria-label="Available languages"><span>EN</span><span>मराठी</span><span>हिंदी</span></div>
+          <div class="assistant-preferences">
+            <div class="assistant-languages" aria-label="Available languages"><span>EN</span><span>मराठी</span><span>हिंदी</span></div>
+            <div class="assistant-speech-settings">
+              <label class="speech-auto-read"><input type="checkbox" id="speech-auto-read"><span data-i18n="assistant_auto_read">Read new answers aloud automatically</span></label>
+              <label class="speech-rate-label" for="speech-rate"><span data-i18n="assistant_speech_speed">Speaking speed</span>
+                <select id="speech-rate" class="form-select" aria-label="Speaking speed">
+                  <option value="0.8">0.8×</option><option value="1">1×</option><option value="1.2">1.2×</option><option value="1.4">1.4×</option>
+                </select>
+              </label>
+            </div>
+          </div>
         </section>
         <div class="disclaimer" data-i18n="ai_disclaimer">
           AI advice is generated automatically. Please verify critical information with local agricultural experts.

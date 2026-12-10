@@ -261,6 +261,8 @@
   "assistant_prompt_weather": "पावसापूर्वी फवारणी करणे योग्य आहे का?",
   "assistant_prompt_market": "आजच्या बाजारभावांची तुलना कशी करू?",
   "assistant_voice_hint": "बोलताना शब्द येथे दिसतील · पाठवण्यापूर्वी तपासा व दुरुस्त करा",
+  "assistant_auto_read": "नवीन उत्तरे आपोआप मोठ्याने ऐका",
+  "assistant_speech_speed": "बोलण्याचा वेग",
   "feat_weather": "स्थानिक हवामान अंदाज",
   "feat_weather_desc": "कृषी सल्ल्यासह अचूक ७ दिवसांचा हवामान अंदाज",
   "feat_market": "थेट बाजार भाव (मंडी भाव)",

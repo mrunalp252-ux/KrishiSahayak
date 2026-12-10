@@ -54,6 +54,9 @@ html { scroll-behavior: smooth; }
 body { min-height: 100vh; animation: page-arrive 220ms ease both; }
 ::selection { background: #dce8d9; color: var(--primary-dark); }
 :focus-visible { outline: 3px solid #c69247; outline-offset: 3px; }
+button, input, select, textarea { font: inherit; }
+button:not(:disabled), [role="button"], a.btn { touch-action: manipulation; }
+button:disabled, select:disabled, input:disabled, textarea:disabled { cursor: not-allowed; }
 
 h1, h2, h3, h4, h5, h6 {
   font-weight: 600;
@@ -294,4 +297,13 @@ tr:hover { background-color: var(--border-color); }
 @keyframes pulse {
   0% { transform: rotate(0deg); }
   100% { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
 }

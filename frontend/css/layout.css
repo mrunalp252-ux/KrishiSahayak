@@ -163,7 +163,7 @@
   margin-bottom: 1.5rem;
 }
 
-.topbar { backdrop-filter: blur(10px); background: color-mix(in srgb, var(--surface) 94%, transparent); }
+.topbar { background: var(--surface); }
 .page-title { letter-spacing: -.02em; }
 .main-content > .page-header:first-child { padding-bottom: 1.1rem; border-bottom: 1px solid var(--border-color); }
 .grid-2, .grid-3, .grid-4 { align-items: start; }
