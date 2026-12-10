@@ -18,6 +18,10 @@ exports.check = async (req, res) => {
         provider: aiService.getProvider(),
         model: aiService.getModel()
       },
+      plantHealth: {
+        configured: aiService.isVisionConfigured(),
+        provider: aiService.getVisionProvider()
+      },
       weather: {
         provider: 'open-meteo',
         keyless: true,

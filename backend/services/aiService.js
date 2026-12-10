@@ -14,7 +14,8 @@ CRITICAL AGRICULTURAL SAFETY & CHEMICAL DIRECTIVES:
    - Reading and strictly adhering to the official manufacturer label and local CIBRC guidelines.
    - Wearing personal protective equipment (PPE: gloves, mask, eye protection) during mixing and application.
    - Consulting a local Agricultural Extension Officer, KVK (Krishi Vigyan Kendra) scientist, or licensed agronomist before spraying.
-4. When uncertain or when symptoms could indicate multiple distinct plant diseases, state your uncertainty clearly and advise on-site physical leaf/soil testing.`;
+4. When uncertain or when symptoms could indicate multiple distinct plant diseases, state your uncertainty clearly and advise on-site physical leaf/soil testing.
+5. Never estimate a confidence percentage or confidence level; those values are not calibrated for this visual assessment.`;
   }
 
   getProvider() {
@@ -22,7 +23,26 @@ CRITICAL AGRICULTURAL SAFETY & CHEMICAL DIRECTIVES:
   }
 
   getApiKey() {
-    return (process.env.AI_API_KEY || process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY || '').trim();
+    const provider = this.getProvider();
+    const providerKey = provider === 'gemini' ? process.env.GEMINI_API_KEY : provider === 'openai' ? process.env.OPENAI_API_KEY : '';
+    return (providerKey || process.env.AI_API_KEY || '').trim();
+  }
+
+  getVisionProvider() {
+    return (process.env.PLANT_HEALTH_PROVIDER || 'gemini').toLowerCase().trim();
+  }
+
+  getVisionApiKey() {
+    if (this.getVisionProvider() === 'kindwise') return (process.env.KINDWISE_API_KEY || '').trim();
+    return (process.env.GEMINI_API_KEY || (this.getProvider() === 'gemini' ? process.env.AI_API_KEY : '') || '').trim();
+  }
+
+  isVisionConfigured() {
+    return !!this.getVisionApiKey();
+  }
+
+  getVisionModel() {
+    return process.env.GEMINI_VISION_MODEL || process.env.GEMINI_MODEL || 'gemini-3.5-flash';
   }
 
   isConfigured() {
@@ -32,7 +52,7 @@ CRITICAL AGRICULTURAL SAFETY & CHEMICAL DIRECTIVES:
   getModel() {
     const provider = this.getProvider();
     if (provider === 'gemini') {
-      return process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+      return process.env.GEMINI_CHAT_MODEL || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
     } else if (provider === 'openai') {
       return process.env.OPENAI_MODEL || 'gpt-4o-mini';
     }
@@ -51,17 +71,19 @@ CRITICAL AGRICULTURAL SAFETY & CHEMICAL DIRECTIVES:
   }
 
   async chat(messages, options = {}) {
+    const startedAt = Date.now();
     if (!this.isConfigured()) {
       throw new Error('AI service is not configured. Please set AI_API_KEY in environment variables.');
     }
 
     const provider = this.getProvider();
-    if (provider === 'gemini') {
-      return this._chatGemini(messages, options);
-    } else if (provider === 'openai') {
-      return this._chatOpenAI(messages, options);
+    try {
+      if (provider === 'gemini') return await this._chatGemini(messages.slice(-6), options);
+      if (provider === 'openai') return await this._chatOpenAI(messages.slice(-6), options);
+      throw new Error(`Unsupported AI provider: ${provider}. Supported providers are 'gemini' and 'openai'.`);
+    } finally {
+      logger.info(`AI provider=${provider} operation=chat durationMs=${Date.now() - startedAt}`);
     }
-    throw new Error(`Unsupported AI provider: ${provider}. Supported providers are 'gemini' and 'openai'.`);
   }
 
   _getLanguageInstruction(lang) {
@@ -86,7 +108,7 @@ CRITICAL AGRICULTURAL SAFETY & CHEMICAL DIRECTIVES:
       system_instruction: { parts: [{ text: this.systemInstruction + languageNote }] },
       contents: formattedMessages,
       generationConfig: {
-        maxOutputTokens: 2048,
+      maxOutputTokens: 768,
         temperature: 0.7
       }
     };
@@ -96,13 +118,13 @@ CRITICAL AGRICULTURAL SAFETY & CHEMICAL DIRECTIVES:
       'x-goog-api-key': apiKey
     };
 
-    const fallbackModels = [model, 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash']
+    const fallbackModels = [model, 'gemini-3.5-flash']
       .filter((candidate, index, models) => models.indexOf(candidate) === index);
-    const maxAttempts = Math.min(3, fallbackModels.length);
+    const maxAttempts = fallbackModels.length;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      const endpoint = `${baseUrl}/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const endpoint = `${baseUrl}/models/${model}:generateContent`;
       try {
-        const response = await axios.post(endpoint, payload, { headers, timeout: 60000 });
+        const response = await axios.post(endpoint, payload, { headers, timeout: Number(process.env.AI_CHAT_TIMEOUT_MS) || 25000 });
         
         const parts = response.data?.candidates?.[0]?.content?.parts || [];
         const textParts = parts.filter(p => p.text && !p.thought).map(p => p.text);
@@ -116,15 +138,17 @@ CRITICAL AGRICULTURAL SAFETY & CHEMICAL DIRECTIVES:
       } catch (err) {
         // Rotate models when quota limits or service overload make one unavailable.
         if ([429, 503].includes(err.response?.status) && attempt < maxAttempts) {
+          const retryAfter = Number(err.response?.headers?.['retry-after']);
+          if (Number.isFinite(retryAfter) && retryAfter > 0) await new Promise(r => setTimeout(r, Math.min(retryAfter * 1000, 5000)));
           const nextModel = fallbackModels[attempt];
           logger.warn(`Gemini model ${model} returned ${err.response.status}. Retrying with ${nextModel}...`);
           model = nextModel;
           continue;
         }
 
-        const isTransient = err.code === 'ECONNRESET' || err.code === 'ETIMEDOUT' || err.response?.status === 503;
+        const isTransient = err.code === 'ECONNRESET' || err.code === 'ETIMEDOUT' || err.code === 'ECONNABORTED';
         if (isTransient && attempt < maxAttempts) {
-          const delayMs = 2000 * attempt;
+          const delayMs = 1000 * attempt;
           logger.warn(`Gemini transient issue (${err.message || err.code}), retrying attempt ${attempt + 1} in ${delayMs}ms...`);
           await new Promise(r => setTimeout(r, delayMs));
           continue;
@@ -159,7 +183,7 @@ CRITICAL AGRICULTURAL SAFETY & CHEMICAL DIRECTIVES:
             'Authorization': `Bearer ${apiKey}`,
             'Content-Type': 'application/json'
           },
-          timeout: 30000
+          timeout: Number(process.env.AI_CHAT_TIMEOUT_MS) || 25000
         }
       );
       
@@ -172,15 +196,32 @@ CRITICAL AGRICULTURAL SAFETY & CHEMICAL DIRECTIVES:
     }
   }
 
+  async _postWithTransientRetry(url, payload, config) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await axios.post(url, payload, config);
+      } catch (err) {
+        const retryable = [429, 503].includes(err.response?.status) || ['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED'].includes(err.code);
+        if (!retryable || attempt === 1) throw err;
+        const retryAfterHeader = err.response?.headers?.['retry-after'];
+        const retryAfter = Number(retryAfterHeader);
+        const delayMs = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 5000) : 500;
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+      }
+    }
+  }
+
   async analyzeImage(filePath, mimeType, options = {}) {
     const userLang = options.language || 'en';
 
-    // In test environment without key or when unconfigured with fallback permitted
-    if (!this.isConfigured()) {
-      if (process.env.NODE_ENV === 'test') {
-        return this._generateFallbackDiagnosis(options, userLang);
-      }
-      throw new Error('AI service is not configured for image analysis. Please set AI_API_KEY in environment variables.');
+    const visionProvider = this.getVisionProvider();
+    if (visionProvider === 'kindwise') {
+      if (!process.env.KINDWISE_API_KEY) throw new Error('Kindwise plant diagnosis is selected but KINDWISE_API_KEY is not configured.');
+      return this._analyzeKindwise(filePath, mimeType);
+    }
+    if (visionProvider !== 'gemini') throw new Error(`Unsupported plant health provider: ${visionProvider}.`);
+    if (!this.isVisionConfigured()) {
+      throw new Error('AI service is not configured for image analysis. Please set GEMINI_API_KEY in environment variables.');
     }
 
     const provider = this.getProvider();
@@ -191,8 +232,9 @@ CRITICAL AGRICULTURAL SAFETY & CHEMICAL DIRECTIVES:
     try {
       const imageData = Buffer.isBuffer(filePath) ? filePath : fs.readFileSync(filePath);
       const base64Image = imageData.toString('base64');
-      const apiKey = this.getApiKey();
-      const endpoint = `${this.getApiEndpoint()}?key=${encodeURIComponent(apiKey)}`;
+      const apiKey = this.getVisionApiKey();
+      const baseUrl = (process.env.GEMINI_API_URL || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
+      const endpoint = `${baseUrl}/models/${this.getVisionModel()}:generateContent`;
 
       const targetCrop = options.crop ? `Known crop: ${options.crop}.` : 'Identify the plant/crop from the image.';
       const langInstruction = userLang === 'mr' 
@@ -204,25 +246,25 @@ CRITICAL AGRICULTURAL SAFETY & CHEMICAL DIRECTIVES:
       const promptInstruction = `You are Krishi Sahayak AI Plant Doctor, an expert agricultural pathologist and entomologist.
 Analyze this plant/crop image for pests, diseases, fungal/bacterial infections, or nutrient deficiencies.
 ${targetCrop}
+If the image does not clearly show a plant, set isUnclear: true and ask for a clear plant photo. Do not name a disease without visible evidence.
 ${langInstruction}
 
 SAFETY RULES:
 1. Do NOT invent dangerous chemical mixtures or speculative dosages.
 2. Prefer generic treatment categories (e.g., copper-based fungicide, systemic insecticide, neem oil 10000 ppm, bio-agent Trichoderma viride or Pseudomonas fluorescens).
 3. Always advise reading product labels, wearing protective gear, and consulting local Krishi Vigyan Kendra (KVK) or extension officers.
-4. AI image diagnosis is probabilistic. If the image is blurry, out of focus, or symptoms are ambiguous, set isUnclear: true, confidenceScore below 60, and state "Image is unclear / diagnosis confidence is low".
+4. AI image diagnosis is probabilistic. If the image is blurry, out of focus, or symptoms are ambiguous, set isUnclear: true and state "Image is unclear / diagnosis confidence is low". Do not estimate confidence percentages or levels.
 
 Return a STRICT, RAW JSON object with EXACTLY these keys:
 {
   "plantIdentified": "Crop / Plant name",
   "possibleProblem": "Specific disease or pest name (or 'Image is unclear / diagnosis confidence is low')",
   "problemType": "disease" | "pest" | "nutritional" | "healthy" | "unclear",
-  "confidenceScore": 85,
-  "confidenceLevel": "low" | "moderate" | "high",
   "severity": "low" | "moderate" | "high" | "critical",
   "isUnclear": false,
   "symptomsDetected": ["Symptom 1", "Symptom 2"],
   "likelyCause": "Causal organism / environmental factor",
+  "possibleCauses": ["Alternative cause 1", "Alternative cause 2"],
   "immediateActions": ["Action 1", "Action 2"],
   "plantCare": "General plant care instructions",
   "irrigationGuidance": "Irrigation advice relevant to this condition",
@@ -232,7 +274,7 @@ Return a STRICT, RAW JSON object with EXACTLY these keys:
   "expertConsultationNote": "When to consult an expert"
 }`;
 
-      const response = await axios.post(
+      const response = await this._postWithTransientRetry(
         endpoint,
         {
           system_instruction: {
@@ -251,7 +293,7 @@ Return a STRICT, RAW JSON object with EXACTLY these keys:
             'Content-Type': 'application/json',
             'x-goog-api-key': apiKey
           },
-          timeout: 35000
+        timeout: Number(process.env.AI_VISION_TIMEOUT_MS) || 30000
         }
       );
 
@@ -261,125 +303,96 @@ Return a STRICT, RAW JSON object with EXACTLY these keys:
         const jsonMatch = text.match(/\{[\s\S]*\}/);
         if (jsonMatch) {
           const parsed = JSON.parse(jsonMatch[0]);
-          const confidenceScore = parseInt(parsed.confidenceScore, 10) || 75;
-          const isUnclear = parsed.isUnclear || confidenceScore < 60;
+          const isUnclear = parsed.isUnclear === true || !parsed.possibleProblem;
 
           return {
-            plantIdentified: parsed.plantIdentified || options.crop || 'Crop Plant',
-            possibleProblem: isUnclear ? (userLang === 'mr' ? 'फोटो अस्पष्ट आहे / अचूक निदान खात्री कमी आहे.' : (userLang === 'hi' ? 'तस्वीर स्पष्ट नहीं है / निदान आत्मविश्वास कम है।' : 'Image is unclear / diagnosis confidence is low.')) : (parsed.possibleProblem || 'Identified Plant Condition'),
-            problemType: parsed.problemType || (isUnclear ? 'unclear' : 'disease'),
-            confidenceScore,
-            confidence: isUnclear ? 'low' : (parsed.confidenceLevel || 'high'),
-            confidenceLevel: isUnclear ? 'low' : (parsed.confidenceLevel || 'high'),
-            severity: isUnclear ? 'low' : (parsed.severity || 'moderate'),
+            plantIdentified: parsed.plantIdentified || null,
+            possibleProblem: parsed.possibleProblem || null,
+            problemType: parsed.problemType || (isUnclear ? 'unclear' : null),
+            confidenceScore: null,
+            confidence: null,
+            confidenceLevel: null,
+            severity: parsed.severity || null,
             isUnclear,
-            symptomsDetected: Array.isArray(parsed.symptomsDetected) && parsed.symptomsDetected.length > 0 ? parsed.symptomsDetected : [text.substring(0, 150)],
-            likelyCause: parsed.likelyCause || (isUnclear ? 'Visual details insufficient for conclusive identification' : 'Environmental / Pathogenic factor'),
-            immediateActions: Array.isArray(parsed.immediateActions) && parsed.immediateActions.length > 0 ? parsed.immediateActions : [
-              userLang === 'mr' ? 'अधिक स्पष्ट फोटो काढा (बाधित व निरोगी दोन्ही भाग दिसावेत).' : (userLang === 'hi' ? 'अधिक स्पष्ट तस्वीर खींचें (प्रभावित और स्वस्थ दोनों भाग दिखने चाहिए)।' : 'Capture a clearer close-up in daylight with both affected and healthy parts.')
-            ],
-            plantCare: parsed.plantCare || 'Maintain adequate aeration, correct watering and field sanitation.',
-            irrigationGuidance: parsed.irrigationGuidance || 'Avoid overhead watering during disease outbreaks to limit spore dispersion.',
-            nutrientGuidance: parsed.nutrientGuidance || 'Ensure balanced fertilization without excess nitrogen.',
-            treatmentGuidance: parsed.treatmentGuidance || 'Adopt Integrated Pest Management (IPM). Follow manufacturer labels strictly and consult agricultural extension officers.',
-            prevention: Array.isArray(parsed.prevention) && parsed.prevention.length > 0 ? parsed.prevention : ['Regular crop monitoring', 'Maintain field hygiene'],
-            expertConsultationNote: parsed.expertConsultationNote || 'If symptoms persist or spread across 15% of the field, consult a local KVK agronomist immediately.',
+            symptomsDetected: Array.isArray(parsed.symptomsDetected) ? parsed.symptomsDetected : [],
+            likelyCause: parsed.likelyCause || null,
+            possibleCauses: Array.isArray(parsed.possibleCauses) ? parsed.possibleCauses : [],
+            immediateActions: Array.isArray(parsed.immediateActions) ? parsed.immediateActions : [],
+            plantCare: parsed.plantCare || null,
+            irrigationGuidance: parsed.irrigationGuidance || null,
+            nutrientGuidance: parsed.nutrientGuidance || null,
+            treatmentGuidance: parsed.treatmentGuidance || null,
+            prevention: Array.isArray(parsed.prevention) ? parsed.prevention : [],
+            expertConsultationNote: parsed.expertConsultationNote || null,
             // Backward-compatibility keys
-            possibleIssue: isUnclear ? 'Image is unclear / diagnosis confidence is low' : (parsed.possibleProblem || 'Analysis completed'),
-            symptoms: Array.isArray(parsed.symptomsDetected) ? parsed.symptomsDetected : [text.substring(0, 150)],
-            nextSteps: Array.isArray(parsed.immediateActions) ? parsed.immediateActions : ['Consult a local agricultural expert for accurate diagnosis'],
+            possibleIssue: parsed.possibleProblem || null,
+            symptoms: Array.isArray(parsed.symptomsDetected) ? parsed.symptomsDetected : [],
+            nextSteps: Array.isArray(parsed.immediateActions) ? parsed.immediateActions : [],
             disclaimer: 'This is an AI-generated probabilistic analysis and should NOT be treated as a final prescription. Always verify with an agricultural expert and follow authorized pesticide labels.'
           };
         }
       } catch (parseErr) {
-        logger.warn('AI Vision JSON parsing error, building fallback structure:', parseErr.message);
+        logger.warn('AI Vision JSON parsing error:', parseErr.message);
       }
-
-      // Safe structured fallback
-      return {
-        plantIdentified: options.crop || 'Crop Plant',
-        possibleProblem: 'Visual Leaf Analysis Completed',
-        problemType: 'disease',
-        confidenceScore: 70,
-        confidence: 'moderate',
-        confidenceLevel: 'moderate',
-        severity: 'moderate',
-        isUnclear: false,
-        symptomsDetected: [text.substring(0, 200) || 'Leaf tissue discoloration or spot formation detected.'],
-        likelyCause: 'Fungal or bacterial foliar infection under humid conditions.',
-        immediateActions: ['Isolate or prune severely affected leaves', 'Avoid sprinkler watering on foliage'],
-        plantCare: 'Ensure proper row spacing and drainage to reduce canopy humidity.',
-        irrigationGuidance: 'Water at root zone via drip; refrain from evening overhead wetting.',
-        nutrientGuidance: 'Apply balanced NPK with micronutrients.',
-        treatmentGuidance: 'Apply registered broad-spectrum bio-fungicide or copper-based protector. Read product label carefully before spraying.',
-        prevention: ['Crop rotation with non-host crops', 'Sterilize pruning tools'],
-        expertConsultationNote: 'Consult your local KVK or Agriculture Extension Officer for on-site confirmation.',
-        possibleIssue: 'Visual Leaf Analysis Completed',
-        symptoms: [text.substring(0, 200)],
-        nextSteps: ['Consult a local agricultural expert for verification'],
-        disclaimer: 'This is an AI-generated probabilistic analysis and should NOT be treated as a final prescription.'
-      };
+      throw new Error('AI image response could not be read. Please try again with a clear JPEG, PNG, or WebP photo.');
     } catch (err) {
-      if (err.message.includes('not configured') || err.message.includes('supported')) {
+      if (err.message.includes('not configured') || err.message.includes('supported') || err.message.includes('response could not be read')) {
         throw err;
-      }
-      if (process.env.NODE_ENV === 'test') {
-        return this._generateFallbackDiagnosis(options, userLang);
       }
       this._handleApiError('Gemini Vision', err);
     }
   }
 
-  _generateFallbackDiagnosis(options = {}, userLang = 'en') {
-    const crop = options.crop || 'Crop Plant';
-    const symptoms = options.symptoms || '';
-    const isUnclear = !symptoms || symptoms.toLowerCase().includes('blurry') || symptoms.toLowerCase().includes('unclear');
-
-    return {
-      plantIdentified: crop,
-      possibleProblem: isUnclear 
-        ? (userLang === 'mr' ? 'फोटो अस्पष्ट आहे / अचूक निदान खात्री कमी आहे.' : (userLang === 'hi' ? 'तस्वीर स्पष्ट नहीं है / निदान आत्मविश्वास कम है।' : 'Image is unclear / diagnosis confidence is low.'))
-        : (userLang === 'mr' ? `${crop} वरील संभाव्य बुरशीजन्य / कीटक प्रादुर्भाव` : (userLang === 'hi' ? `${crop} पर संभावित फफूंद या कीट प्रकोप` : `Probable foliar infection or pest symptom on ${crop}`)),
-      problemType: isUnclear ? 'unclear' : 'disease',
-      confidenceScore: isUnclear ? 45 : 78,
-      confidence: isUnclear ? 'low' : 'moderate',
-      confidenceLevel: isUnclear ? 'low' : 'moderate',
-      severity: isUnclear ? 'low' : 'moderate',
-      isUnclear,
-      symptomsDetected: symptoms ? [symptoms] : ['Visual leaf tissue discoloration or spot formation detected.'],
-      likelyCause: isUnclear ? 'Visual details insufficient for conclusive identification' : 'Foliar fungal pathogen or sap-sucking pest under warm, humid conditions.',
-      immediateActions: isUnclear ? [
-        userLang === 'mr' ? 'अधिक स्पष्ट फोटो काढा (बाधित व निरोगी दोन्ही भाग दिसावेत).' : (userLang === 'hi' ? 'अधिक स्पष्ट तस्वीर खींचें (प्रभावित और स्वस्थ दोनों भाग दिखने चाहिए)।' : 'Capture a clear, close-up photo in daylight showing both affected and healthy parts.')
-      ] : [
-        'Isolate severely infected leaves to halt secondary spread',
-        'Avoid wetting foliage during late evening irrigation',
-        'Inspect the underside of nearby leaves for active pest nymphs'
-      ],
-      plantCare: ['Maintain adequate row spacing, weed-free basin, and good air circulation in the field.'],
-      irrigationGuidance: 'Water at root zone via drip or furrow; avoid overhead sprinkler wetting during outbreaks.',
-      nutrientGuidance: 'Maintain balanced NPK fertilization; avoid excess urea/nitrogen which softens plant tissue.',
-      treatmentGuidance: {
-        cultural: 'Clean cultivation, crop sanitation, and removal of weed reservoirs around field bunds.',
-        biological: 'Spray neem seed kernel extract (NSKE 5%) or Trichoderma viride / Pseudomonas fluorescens @ 5g/L.',
-        chemical: 'If infection exceeds 10% economic threshold, apply registered broad-spectrum fungicide following recommended dilution.',
-        safetyWarning: 'Always read manufacturer label, wear protective equipment (mask & gloves), and do not spray against prevailing wind.'
-      },
-      prevention: ['Follow crop rotation with non-host crops', 'Use certified disease-free seeds', 'Maintain field hygiene'],
-      expertConsultationNote: 'If symptoms persist or spread across 15% of the field, consult a local KVK agronomist immediately.',
-      possibleIssue: isUnclear ? 'Image is unclear / diagnosis confidence is low' : `Probable foliar condition on ${crop}`,
-      symptoms: symptoms ? [symptoms] : ['Leaf tissue discoloration or spot formation.'],
-      nextSteps: ['Consult a local agricultural expert or Krishi Vigyan Kendra for confirmation'],
-      disclaimer: 'This is an AI-generated probabilistic analysis and should NOT be treated as a final prescription. Always verify with an agricultural expert.'
-    };
+  async _analyzeKindwise(filePath, mimeType) {
+    const imageData = Buffer.isBuffer(filePath) ? filePath : fs.readFileSync(filePath);
+    try {
+      const response = await this._postWithTransientRetry('https://api.plant.id/v3/identification?health=all&details=description,treatment', {
+        images: [`data:${mimeType};base64,${imageData.toString('base64')}`],
+        health: 'all'
+      }, {
+        headers: { 'Api-Key': process.env.KINDWISE_API_KEY, 'Content-Type': 'application/json' },
+        timeout: Number(process.env.PLANT_HEALTH_TIMEOUT_MS) || 30000
+      });
+      const result = response.data?.result || {};
+      const disease = result.disease?.suggestions?.[0];
+      const plant = result?.is_plant?.binary === true || result?.is_plant?.probability >= 0.5;
+      if (!plant) return { plantIdentified: null, possibleProblem: null, isUnclear: true, provider: 'kindwise', symptomsDetected: [], immediateActions: [], treatmentGuidance: null, prevention: [], confidenceScore: null };
+      const treatment = disease?.details?.treatment || {};
+      const treatmentLines = ['biological', 'chemical']
+        .flatMap(type => (Array.isArray(treatment[type]) ? treatment[type] : []))
+        .filter(item => typeof item === 'string' && item.trim());
+      const prevention = Array.isArray(treatment.prevention)
+        ? treatment.prevention.filter(item => typeof item === 'string' && item.trim())
+        : [];
+      return {
+        plantIdentified: result.classification?.suggestions?.[0]?.name || null,
+        possibleProblem: disease?.name || (result.disease?.is_healthy?.binary ? 'No disease identified by the provider' : null),
+        problemType: disease ? 'disease' : (result.disease?.is_healthy?.binary ? 'healthy' : 'unclear'),
+        confidenceScore: disease?.probability != null ? Math.round(disease.probability * 100) : null,
+        confidence: disease?.probability != null ? (disease.probability >= 0.8 ? 'high' : disease.probability >= 0.5 ? 'moderate' : 'low') : null,
+        confidenceLevel: disease?.probability != null ? (disease.probability >= 0.8 ? 'high' : disease.probability >= 0.5 ? 'moderate' : 'low') : null,
+        severity: null,
+        isUnclear: !disease && !result.disease?.is_healthy?.binary,
+        symptomsDetected: [],
+        likelyCause: disease?.name || null,
+        possibleCauses: (result.disease?.suggestions || []).slice(1, 4).map(item => item.name).filter(Boolean),
+        immediateActions: [],
+        treatmentGuidance: treatmentLines.length ? treatmentLines.join(' ') : null,
+        prevention,
+        expertConsultationNote: 'Confirm the result with a local agricultural expert before taking action.',
+        provider: 'kindwise'
+      };
+    } catch (err) {
+      this._handleApiError('Kindwise Plant Health', err);
+    }
   }
 
   _sanitize(text) {
     if (!text) return '';
     let sanitized = typeof text === 'string' ? text : JSON.stringify(text);
-    const key = this.getApiKey();
-    if (key && key.length > 4) {
-      sanitized = sanitized.split(key).join('[REDACTED_SECRET]');
-    }
+    [process.env.GEMINI_API_KEY, process.env.OPENAI_API_KEY, process.env.KINDWISE_API_KEY, process.env.AI_API_KEY]
+      .filter(key => key && key.length > 4)
+      .forEach(key => { sanitized = sanitized.split(key).join('[REDACTED_SECRET]'); });
     return sanitized;
   }
 

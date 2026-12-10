@@ -13,6 +13,11 @@
 }
 
 @media (max-width: 768px) {
+  .chat-container { height: 60vh; min-height: 320px; }
+  .chat-bubble { max-width: 95%; }
+  .chat-input { flex-wrap: wrap; }
+  .chat-input .form-control { min-width: 0; }
+  .chat-input textarea.form-control { flex: 1 1 100%; }
   /* Sidebar handling */
   .sidebar {
     transform: translateX(-100%);

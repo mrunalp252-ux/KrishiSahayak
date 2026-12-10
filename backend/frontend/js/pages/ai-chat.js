@@ -9,6 +9,17 @@
 
         async init() {
             this.setupEventListeners();
+            this.conversationId = localStorage.getItem('aiConversationId');
+            if (this.conversationId && window.API?.get) {
+                try {
+                    const result = await window.API.get(`/ai/conversations/${encodeURIComponent(this.conversationId)}`);
+                    const conversation = result.data || result.conversation;
+                    (conversation?.messages || []).forEach(message => this.appendMessage(message.role, message.content));
+                } catch (_) {
+                    this.conversationId = null;
+                    localStorage.removeItem('aiConversationId');
+                }
+            }
         },
 
         setupEventListeners() {
@@ -21,7 +32,7 @@
             if (sendBtn && input) {
                 sendBtn.addEventListener('click', () => this.sendMessage());
                 input.addEventListener('keydown', (e) => {
-                    if (e.key === 'Enter') {
+                    if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
                         this.sendMessage();
                     }
@@ -141,13 +152,14 @@
                     message: text,
                     conversationId: this.conversationId,
                     language: lang
-                }, { timeout: 185000 });
+                }, { timeout: 45000 });
 
                 if (loadingBubble) loadingBubble.remove();
 
-                const reply = res.reply || res.response || (res.data && (res.data.reply || res.data.response)) || res.message || 'I have analyzed your query. Please follow recommended integrated pest and crop practices.';
+                const reply = res.reply || res.response || (res.data && (res.data.reply || res.data.response)) || res.message || 'The assistant returned an empty response. Please try again.';
                 if (res.conversationId || (res.data && res.data.conversationId)) {
                     this.conversationId = res.conversationId || res.data.conversationId;
+                    localStorage.setItem('aiConversationId', this.conversationId);
                 }
 
                 this.appendMessage('assistant', reply);
@@ -156,6 +168,13 @@
                 const rawErr = err.message || 'Unable to process request';
                 const cleanErr = window.Utils && window.Utils.cleanErrorMessage ? window.Utils.cleanErrorMessage(rawErr) : rawErr;
                 this.appendMessage('assistant', `⚠️ ${cleanErr}`);
+                const container = document.getElementById('chat-messages') || document.getElementById('ai-messages');
+                const retry = document.createElement('button');
+                retry.type = 'button';
+                retry.className = 'btn btn-sm btn-outline-primary';
+                retry.textContent = 'Retry';
+                retry.addEventListener('click', () => { input.value = text; this.sendMessage(); });
+                container?.lastElementChild?.appendChild(retry);
             } finally {
                 this.isProcessing = false;
                 const lang = (window.I18n && window.I18n.getCurrentLanguage()) || 'en';
@@ -165,6 +184,31 @@
         },
 
         async analyzeCropImage(file) {
+            try {
+                if (!/^image\/(jpeg|png|webp)$/.test(file.type)) throw new Error('Choose a JPEG, PNG, or WebP image.');
+                if (file.size > 5 * 1024 * 1024) {
+                    const bitmap = await createImageBitmap(file);
+                    const scale = Math.min(1, 2600 / Math.max(bitmap.width, bitmap.height));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.round(bitmap.width * scale);
+                    canvas.height = Math.round(bitmap.height * scale);
+                    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+                    bitmap.close?.();
+                    let compressed = null;
+                    for (const quality of [0.92, 0.87, 0.82, 0.76]) {
+                        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+                        if (blob && blob.size <= 5 * 1024 * 1024) {
+                            compressed = new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
+                            break;
+                        }
+                    }
+                    if (!compressed) throw new Error('This image is too large to process. Choose a smaller photo.');
+                    file = compressed;
+                }
+            } catch (imageError) {
+                this.appendMessage('assistant', imageError.message || 'The selected image could not be processed.');
+                return;
+            }
             const formData = new FormData();
             formData.append('image', file);
             const userLang = (window.I18n && window.I18n.getCurrentLanguage()) || 'en';
@@ -175,15 +219,15 @@
             const loadingBubble = this.appendLoading(userLang === 'mr' ? 'कृत्रिम बुद्धिमत्ता (AI) पिकाच्या पानाचे विश्लेषण करत आहे...' : (userLang === 'hi' ? 'कृत्रिम बुद्धिमत्ता (AI) फसल की पत्ती का विश्लेषण कर रही है...' : 'AI Plant Doctor is analyzing crop image...'));
 
             try {
-                const res = await (window.API.upload ? window.API.upload('/ai/analyze-crop', formData) : window.API.post('/ai/analyze-crop', formData));
+                const res = await (window.API.upload ? window.API.upload('/ai/analyze-crop', formData, { timeout: 45000 }) : window.API.post('/ai/analyze-crop', formData, { timeout: 45000 }));
                 if (loadingBubble) loadingBubble.remove();
 
                 const d = res.data?.data || res.data || res.analysis || {};
                 const isUnclear = Boolean(d.isUnclear || res.isUnclear);
-                const cropName = d.plantIdentified || 'Crop Plant';
-                const problem = d.possibleProblem || res.diagnosis || 'Plant Issue';
-                const confidence = d.confidenceScore || 75;
-                const severity = d.severity || 'moderate';
+                const cropName = d.plantIdentified || 'Not identified';
+                const problem = d.possibleProblem || res.diagnosis || 'The provider could not identify a problem from this photo.';
+                const confidence = typeof d.confidenceScore === 'number' && Number.isFinite(d.confidenceScore) ? d.confidenceScore : null;
+                const severity = d.severity || null;
 
                 const badgeColors = {
                     low: '#10b981',
@@ -191,7 +235,9 @@
                     high: '#ef4444',
                     critical: '#b91c1c'
                 };
-                const sevColor = badgeColors[severity] || '#f59e0b';
+                const sevColor = badgeColors[severity] || '#6b7280';
+                const safe = value => window.Utils?.sanitizeHtml ? window.Utils.sanitizeHtml(String(value ?? '')) : String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+                const confidenceLabel = confidence === null ? 'Not provided' : `${confidence}%`;
 
                 let cardHtml = '';
                 if (isUnclear) {
@@ -199,9 +245,9 @@
                         <div class="diagnosis-card" style="background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:14px; margin-top:6px;">
                             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
                                 <h4 style="margin:0; color:#b45309; font-size:1rem;">⚠️ ${userLang === 'mr' ? 'फोटो अस्पष्ट / कमी खात्री' : (userLang === 'hi' ? 'तस्वीर अस्पष्ट / कम आत्मविश्वास' : 'Image Unclear / Low Confidence')}</h4>
-                                <span class="badge" style="background:#fef3c7; color:#92400e; font-size:0.75rem; padding:2px 8px; border-radius:12px;">Confidence: ${confidence}%</span>
+                                <span class="badge" style="background:#fef3c7; color:#92400e; font-size:0.75rem; padding:2px 8px; border-radius:12px;">Confidence: ${confidenceLabel}</span>
                             </div>
-                            <p style="margin:0 0 8px 0; font-size:0.9rem; color:#78350f;">${problem}</p>
+                            <p style="margin:0 0 8px 0; font-size:0.9rem; color:#78350f;">${safe(problem)}</p>
                             <div style="font-size:0.85rem; color:#451a03; margin-bottom:10px;">
                                 <strong>${userLang === 'mr' ? 'शेतकरी बंधूंसाठी सूचना:' : (userLang === 'hi' ? 'किसान भाइयों के लिए सुझाव:' : 'Guidance for Farmer:')}</strong>
                                 <ul style="margin:4px 0 0 16px; padding:0;">
@@ -218,30 +264,31 @@
                     `;
                 } else {
                     const immediateHtml = Array.isArray(d.immediateActions) && d.immediateActions.length > 0 
-                        ? `<ol style="margin:4px 0 8px 18px; padding:0; font-size:0.88rem; color:#374151;">${d.immediateActions.map(a => `<li>${a}</li>`).join('')}</ol>`
+                        ? `<ol style="margin:4px 0 8px 18px; padding:0; font-size:0.88rem; color:#374151;">${d.immediateActions.map(a => `<li>${safe(a)}</li>`).join('')}</ol>`
                         : '';
                     const symptomsHtml = Array.isArray(d.symptomsDetected) && d.symptomsDetected.length > 0
-                        ? `<p style="margin:0 0 6px 0; font-size:0.88rem; color:#4b5563;"><strong>🔍 ${userLang === 'mr' ? 'दिसणारी लक्षणे:' : (userLang === 'hi' ? 'लक्षण:' : 'Symptoms Detected:')}</strong> ${d.symptomsDetected.join(', ')}</p>`
+                        ? `<p style="margin:0 0 6px 0; font-size:0.88rem; color:#4b5563;"><strong>🔍 ${userLang === 'mr' ? 'दिसणारी लक्षणे:' : (userLang === 'hi' ? 'लक्षण:' : 'Symptoms Detected:')}</strong> ${safe(d.symptomsDetected.join(', '))}</p>`
                         : '';
 
                     cardHtml = `
                         <div class="diagnosis-card" style="background:var(--surface, #ffffff); border:1px solid rgba(0,0,0,0.08); border-radius:10px; padding:14px; margin-top:6px; box-shadow:0 2px 8px rgba(0,0,0,0.04);">
                             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #f3f4f6; padding-bottom:6px;">
                                 <h4 style="margin:0; color:var(--primary-dark, #065f46); font-size:1.05rem;">🩺 ${userLang === 'mr' ? 'पीक रोग निदान अहवाल' : (userLang === 'hi' ? 'फसल रोग निदान रिपोर्ट' : 'AI Plant Doctor Diagnosis')}</h4>
-                                <span class="badge" style="background:${sevColor}; color:white; font-size:0.75rem; padding:2px 8px; border-radius:12px; text-transform:uppercase;">${severity}</span>
+                                <span class="badge" style="background:${sevColor}; color:white; font-size:0.75rem; padding:2px 8px; border-radius:12px; text-transform:uppercase;">${safe(severity || 'Not provided')}</span>
                             </div>
                             <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px; font-size:0.88rem;">
-                                <div><strong>🌱 ${userLang === 'mr' ? 'पीक:' : (userLang === 'hi' ? 'फसल:' : 'Crop:')}</strong> ${cropName}</div>
-                                <div><strong>📊 ${userLang === 'mr' ? 'अचूकता खात्री:' : (userLang === 'hi' ? 'आत्मविश्वास:' : 'Confidence:')}</strong> ${confidence}%</div>
+                                <div><strong>🌱 ${userLang === 'mr' ? 'पीक:' : (userLang === 'hi' ? 'फसल:' : 'Crop:')}</strong> ${safe(cropName)}</div>
+                                <div><strong>📊 ${userLang === 'mr' ? 'अचूकता खात्री:' : (userLang === 'hi' ? 'आत्मविश्वास:' : 'Confidence:')}</strong> ${confidenceLabel}</div>
                             </div>
                             <div style="background:#ecfdf5; border-left:3px solid #10b981; padding:8px 10px; border-radius:4px; margin-bottom:8px;">
                                 <strong style="color:#065f46; font-size:0.92rem;">⚠️ ${userLang === 'mr' ? 'संभाव्य समस्या / रोग:' : (userLang === 'hi' ? 'संभावित समस्या / रोग:' : 'Possible Problem:')}</strong>
-                                <div style="font-size:0.95rem; font-weight:600; color:#047857; margin-top:2px;">${problem}</div>
+                                <div style="font-size:0.95rem; font-weight:600; color:#047857; margin-top:2px;">${safe(problem)}</div>
                             </div>
                             ${symptomsHtml}
                             ${immediateHtml ? `<div style="margin-top:6px;"><strong style="font-size:0.88rem; color:#1f2937;">⚡ ${userLang === 'mr' ? 'तात्काळ काय करावे:' : (userLang === 'hi' ? 'तत्काल क्या करें:' : 'Immediate Actions:')}</strong>${immediateHtml}</div>` : ''}
-                            ${d.treatmentGuidance ? `<div style="background:#f9fafb; padding:8px 10px; border-radius:6px; margin-bottom:8px; font-size:0.85rem; line-height:1.5; color:#374151;"><strong>🛡️ ${userLang === 'mr' ? 'उपचार व नियंत्रण मार्गदर्शन:' : (userLang === 'hi' ? 'उपचार एवं नियंत्रण मार्गदर्शन:' : 'Treatment Guidance:')}</strong> ${d.treatmentGuidance}</div>` : ''}
-                            ${d.plantCare ? `<div style="font-size:0.85rem; color:#4b5563; margin-bottom:8px;"><strong>🌿 ${userLang === 'mr' ? 'पीक निगा व काळजी:' : (userLang === 'hi' ? 'पौधे की देखभाल:' : 'Plant Care:')}</strong> ${d.plantCare}</div>` : ''}
+                            ${d.treatmentGuidance ? `<div style="background:#f9fafb; padding:8px 10px; border-radius:6px; margin-bottom:8px; font-size:0.85rem; line-height:1.5; color:#374151;"><strong>🛡️ ${userLang === 'mr' ? 'उपचार व नियंत्रण मार्गदर्शन:' : (userLang === 'hi' ? 'उपचार एवं नियंत्रण मार्गदर्शन:' : 'Treatment Guidance:')}</strong> ${safe(d.treatmentGuidance)}</div>` : ''}
+                            ${d.plantCare ? `<div style="font-size:0.85rem; color:#4b5563; margin-bottom:8px;"><strong>🌿 ${userLang === 'mr' ? 'पीक निगा व काळजी:' : (userLang === 'hi' ? 'पौधे की देखभाल:' : 'Plant Care:')}</strong> ${safe(d.plantCare)}</div>` : ''}
+                            ${Array.isArray(d.possibleCauses) && d.possibleCauses.length ? `<p><strong>Other possible causes:</strong> ${safe(d.possibleCauses.join(', '))}</p>` : ''}
                             <div style="border-top:1px dashed #e5e7eb; padding-top:8px; margin-top:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                                 <span style="font-size:0.78rem; color:#6b7280;">⚠️ ${userLang === 'mr' ? 'निदान संभाव्य आहे. आवश्यकतेनुसार कृषी तज्ज्ञांचा सल्ला घ्या.' : (userLang === 'hi' ? 'निदान संभावित है। आवश्यकतानुसार कृषि विशेषज्ञ से सलाह लें।' : 'Probabilistic diagnosis. Follow product label & consult agronomist.')}</span>
                                 <a href="expert-dashboard.html" class="btn btn-sm btn-outline-primary" style="text-decoration:none;">${userLang === 'mr' ? 'तज्ज्ञांना विचारा 🎓' : (userLang === 'hi' ? 'विशेषज्ञ से पूछें 🎓' : 'Ask Expert 🎓')}</a>
@@ -250,7 +297,7 @@
                     `;
                 }
 
-                this.appendMessage('assistant', cardHtml);
+                this.appendDiagnosisCard(cardHtml);
             } catch (err) {
                 if (loadingBubble) loadingBubble.remove();
                 const cleanErr = window.Utils && window.Utils.cleanErrorMessage ? window.Utils.cleanErrorMessage(err.message) : err.message;
@@ -271,8 +318,19 @@
             bubble.className = `chat-bubble ${sender}`;
             
             // Format linebreaks cleanly
-            bubble.innerHTML = text.replace(/\n/g, '<br>');
+            bubble.textContent = text;
+            bubble.style.whiteSpace = 'pre-wrap';
             container.appendChild(bubble);
+            container.scrollTop = container.scrollHeight;
+        },
+
+        appendDiagnosisCard(html) {
+            const container = document.getElementById('chat-messages') || document.getElementById('ai-messages');
+            if (!container) return;
+            const wrapper = document.createElement('div');
+            wrapper.className = 'chat-bubble assistant';
+            wrapper.innerHTML = html;
+            container.appendChild(wrapper);
             container.scrollTop = container.scrollHeight;
         },
 

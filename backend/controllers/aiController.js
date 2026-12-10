@@ -4,8 +4,12 @@ const mongoose = require('mongoose');
 const aiService = require('../services/aiService');
 const imageAnalysisService = require('../services/imageAnalysisService');
 const AIConversation = require('../models/AIConversation');
+const { randomUUID } = require('crypto');
+const faqService = require('../services/faqService');
 
 exports.chat = async (req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
   try {
     const { message, conversationId, language } = req.body;
     if (!message || !message.trim()) {
@@ -14,6 +18,11 @@ exports.chat = async (req, res) => {
 
     if (message.trim().length > 2000) {
       return res.status(400).json(error('Message must not exceed 2000 characters'));
+    }
+
+    const faqAnswer = faqService.findAnswer(message.trim());
+    if (faqAnswer) {
+      return res.json({ success: true, message: 'Local FAQ response', response: faqAnswer, reply: faqAnswer, conversationId: null, source: 'faq', requestId, timings: { totalMs: Date.now() - startedAt } });
     }
 
     if (!aiService.isConfigured()) {
@@ -39,8 +48,10 @@ exports.chat = async (req, res) => {
     }
     
     const userLang = language || req.user?.preferredLanguage || 'en';
-    const recentMessages = conversation ? conversation.messages.slice(-10) : [{ role: 'user', content: message.trim() }];
+    const recentMessages = conversation ? conversation.messages.slice(-6) : [{ role: 'user', content: message.trim() }];
+    const providerStartedAt = Date.now();
     const responseText = await aiService.chat(recentMessages, { language: userLang });
+    const providerMs = Date.now() - providerStartedAt;
     
     if (conversation) {
       try {
@@ -59,6 +70,8 @@ exports.chat = async (req, res) => {
       response: responseText,
       reply: responseText,
       conversationId: conversationIdVal,
+      requestId,
+      timings: { providerMs, totalMs: Date.now() - startedAt },
       data: {
         response: responseText,
         reply: responseText,
@@ -66,7 +79,7 @@ exports.chat = async (req, res) => {
       }
     });
   } catch (err) {
-    logger.error('AI chat controller error:', err.message);
+    logger.error(`AI chat failed requestId=${requestId} durationMs=${Date.now() - startedAt}: ${err.message}`);
     const isUnconfigured = err.message.includes('not configured');
     const isBusy = err.message.includes('busy') || err.message.includes('quota') || err.message.includes('rate limited');
     const isAuth = err.message.includes('authentication failed');
@@ -95,11 +108,13 @@ exports.getConversation = async (req, res) => {
 };
 
 exports.analyzeImage = async (req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
   try {
     if (!req.file) {
       return res.status(400).json(error('No image file provided'));
     }
-    if (!aiService.isConfigured()) {
+    if (aiService.getVisionProvider() === 'gemini' && !aiService.isVisionConfigured()) {
       return res.status(503).json(error('AI service is not configured for image analysis. Please set AI_API_KEY in environment variables.'));
     }
 
@@ -113,22 +128,31 @@ exports.analyzeImage = async (req, res) => {
     return res.json(success('Analysis completed', { 
       data: analysis,
       analysis,
-      diagnosis: analysis.possibleProblem || analysis.possibleIssue || 'Visual analysis completed',
+      diagnosis: analysis.possibleProblem || analysis.possibleIssue || null,
       isUnclear: Boolean(analysis.isUnclear),
-      confidence: analysis.confidence || 'moderate',
+      confidence: analysis.confidence || null,
       confidenceScore: analysis.confidenceScore,
-      severity: analysis.severity || 'moderate',
+      severity: analysis.severity || null,
       immediateActions: analysis.immediateActions || [],
       treatmentGuidance: analysis.treatmentGuidance || '',
       plantCare: analysis.plantCare || '',
       irrigationGuidance: analysis.irrigationGuidance || '',
       nutrientGuidance: analysis.nutrientGuidance || '',
-      prevention: analysis.prevention || []
+      prevention: analysis.prevention || [],
+      requestId,
+      timings: { uploadMs: Math.max(0, startedAt - (req.aiUploadStartedAt || startedAt)), processingMs: Date.now() - startedAt, totalMs: Date.now() - (req.aiUploadStartedAt || startedAt) }
     }));
   } catch (err) {
-    logger.error('AI image analysis controller error:', err.message);
+    logger.error(`AI image analysis failed requestId=${requestId} durationMs=${Date.now() - startedAt}: ${err.message}`);
     const isUnconfigured = err.message.includes('not configured');
-    const status = isUnconfigured ? 503 : 500;
+    const isInvalidImage = err.message.includes('Invalid file') || err.message.includes('Image content') || err.message.includes('File too large');
+    const status = isUnconfigured ? 503 : (isInvalidImage ? 400 : 500);
     return res.status(status).json(error(err.message));
+  } finally {
+    if (req.file?.path) {
+      try { require('fs').unlinkSync(req.file.path); } catch (cleanupErr) {
+        logger.warn(`Could not remove uploaded image requestId=${requestId}: ${cleanupErr.message}`);
+      }
+    }
   }
 };

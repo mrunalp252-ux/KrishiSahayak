@@ -5,6 +5,7 @@ window.API = {
 
     async request(endpoint, options = {}) {
         const url = `${this.BASE_URL}${endpoint}`;
+        const requestStartedAt = performance.now();
         
         const headers = options.headers || {};
         
@@ -22,13 +23,14 @@ window.API = {
         const controller = new AbortController();
         const timeoutMs = options.timeout || 20000;
         const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-        if (!options.signal) {
-            options.signal = controller.signal;
-        }
+        const externalSignal = options.signal;
+        const forwardAbort = () => controller.abort();
+        if (externalSignal?.aborted) controller.abort();
+        else externalSignal?.addEventListener('abort', forwardAbort, { once: true });
+        options.signal = controller.signal;
         
         try {
             let response = await fetch(url, options);
-            clearTimeout(timeoutId);
             
             // Handle 401 Unauthorized (token expired)
             if (response.status === 401 && token) {
@@ -71,7 +73,6 @@ window.API = {
             return await response.json();
             
         } catch (error) {
-            clearTimeout(timeoutId);
             if (error.name === 'AbortError') {
                 error = new Error('Network request timed out. Please check your connection.');
             }
@@ -81,6 +82,10 @@ window.API = {
                 window.Utils.showToast(clean, 'error');
             }
             throw error;
+        } finally {
+            clearTimeout(timeoutId);
+            externalSignal?.removeEventListener('abort', forwardAbort);
+            console.info(`API ${options.method || 'GET'} ${endpoint} durationMs=${Math.round(performance.now() - requestStartedAt)}`);
         }
     },
 
@@ -126,8 +131,9 @@ window.API = {
         return this.request(endpoint, { method: 'DELETE' });
     },
 
-    async upload(endpoint, formData) {
+    async upload(endpoint, formData, requestOptions = {}) {
         return this.request(endpoint, {
+            ...requestOptions,
             method: 'POST',
             body: formData
         });

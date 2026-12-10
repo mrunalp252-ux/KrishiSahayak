@@ -8,8 +8,9 @@ const controller = require('../controllers/aiController');
 router.post('/chat', auth, aiLimiter, controller.chat);
 router.get('/conversations', auth, controller.getConversations);
 router.get('/conversations/:id', auth, controller.getConversation);
-router.post('/analyze-image', auth, aiLimiter, upload.single('image'), controller.analyzeImage);
-router.post('/analyze-crop', auth, aiLimiter, upload.single('image'), controller.analyzeImage);
+const trackImageUpload = (req, res, next) => { req.aiUploadStartedAt = Date.now(); next(); };
+router.post('/analyze-image', auth, aiLimiter, trackImageUpload, upload.single('image'), controller.analyzeImage);
+router.post('/analyze-crop', auth, aiLimiter, trackImageUpload, upload.single('image'), controller.analyzeImage);
 
 module.exports = router;
 

@@ -57,6 +57,8 @@ app.use('/uploads', express.static(path.join(__dirname, appConfig.uploadDir)));
 
 // Serverless / Cloud DB connection assurance
 app.use(async (req, res, next) => {
+  // Public assets and the health endpoint must remain responsive when MongoDB is down.
+  if (!req.path.startsWith('/api/')) return next();
   if (mongoose.connection.readyState !== 1) {
     try {
       await connectDB();

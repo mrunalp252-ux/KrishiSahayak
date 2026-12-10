@@ -1,4 +1,5 @@
 const request = require('supertest');
+const axios = require('axios');
 const app = require('./setup');
 const aiService = require('../services/aiService');
 const User = require('../models/User');
@@ -25,7 +26,50 @@ describe('AI Assistant Configuration & Endpoints', () => {
     });
 
     it('should detect default Gemini model', () => {
-      expect(aiService.getModel()).toBe(process.env.GEMINI_MODEL || 'gemini-3.8-flash');
+      expect(aiService.getModel()).toBe(process.env.GEMINI_CHAT_MODEL || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite');
+    });
+
+    it('should use the configured Gemini vision model independently from the chat provider', () => {
+      const oldProvider = process.env.AI_PROVIDER;
+      process.env.AI_PROVIDER = 'openai';
+      process.env.GEMINI_API_KEY = 'vision-placeholder';
+      expect(aiService.getVisionModel()).toBe(process.env.GEMINI_VISION_MODEL || process.env.GEMINI_MODEL || 'gemini-3.5-flash');
+      expect(aiService.isVisionConfigured()).toBe(true);
+      if (oldProvider === undefined) delete process.env.AI_PROVIDER;
+      else process.env.AI_PROVIDER = oldProvider;
+      delete process.env.GEMINI_API_KEY;
+    });
+
+    it('should request Kindwise plant identification and map its treatment guidance', async () => {
+      const previousProvider = process.env.PLANT_HEALTH_PROVIDER;
+      const previousKey = process.env.KINDWISE_API_KEY;
+      process.env.PLANT_HEALTH_PROVIDER = 'kindwise';
+      process.env.KINDWISE_API_KEY = 'kindwise-test-key';
+      const post = jest.spyOn(axios, 'post').mockResolvedValue({ data: { result: {
+        is_plant: { binary: true, probability: 0.99 },
+        classification: { suggestions: [{ name: 'Solanum lycopersicum', probability: 0.96 }] },
+        disease: { is_healthy: { binary: false }, suggestions: [{
+          name: 'Powdery mildew', probability: 0.91,
+          details: { treatment: { biological: ['Remove affected leaves.'], chemical: ['Follow the approved product label.'], prevention: ['Improve airflow.'] } }
+        }] }
+      } } });
+
+      try {
+        const result = await aiService.analyzeImage(Buffer.from('sample'), 'image/jpeg');
+        expect(post.mock.calls[0][0]).toContain('health=all');
+        expect(post.mock.calls[0][1].health).toBe('all');
+        expect(result.plantIdentified).toBe('Solanum lycopersicum');
+        expect(result.possibleProblem).toBe('Powdery mildew');
+        expect(result.treatmentGuidance).toContain('Remove affected leaves.');
+        expect(result.treatmentGuidance).toContain('Follow the approved product label.');
+        expect(result.prevention).toEqual(['Improve airflow.']);
+      } finally {
+        post.mockRestore();
+        if (previousProvider === undefined) delete process.env.PLANT_HEALTH_PROVIDER;
+        else process.env.PLANT_HEALTH_PROVIDER = previousProvider;
+        if (previousKey === undefined) delete process.env.KINDWISE_API_KEY;
+        else process.env.KINDWISE_API_KEY = previousKey;
+      }
     });
 
     it('should construct correct Gemini API endpoint', () => {
@@ -107,6 +151,18 @@ describe('AI Assistant Configuration & Endpoints', () => {
         .post('/api/ai/analyze-crop')
         .set('Authorization', `Bearer ${farmerToken}`);
       expect(res.statusCode).toBe(400);
+    });
+
+    it('should answer supported FAQ questions without an AI key', async () => {
+      delete process.env.AI_API_KEY;
+      delete process.env.GEMINI_API_KEY;
+      const res = await request(app)
+        .post('/api/ai/chat')
+        .set('Authorization', `Bearer ${farmerToken}`)
+        .send({ message: 'How do I take a good plant photo?' });
+      expect(res.statusCode).toBe(200);
+      expect(res.body.source).toBe('faq');
+      expect(res.body.reply).toContain('natural daylight');
     });
 
     it('should never leak secret credentials or internal keys in response payload', async () => {

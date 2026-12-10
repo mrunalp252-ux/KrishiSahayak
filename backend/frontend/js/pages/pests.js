@@ -54,21 +54,57 @@
         setupPlantDoctor() {
             const uploadZone = document.getElementById('doctor-upload-zone');
             const fileInput = document.getElementById('doctor-file-input');
+            const cameraInput = document.getElementById('doctor-camera-input');
+            const cameraBtn = document.getElementById('doctor-camera-btn');
             const previewContainer = document.getElementById('doctor-preview-container');
             const previewImg = document.getElementById('doctor-image-preview');
             const fileLabel = document.getElementById('doctor-file-label');
             const submitBtn = document.getElementById('doctor-submit-btn');
             const resultCard = document.getElementById('doctor-result-card');
+            const replaceBtn = document.getElementById('doctor-replace-image');
+            const removeBtn = document.getElementById('doctor-remove-image');
             let selectedFile = null;
+            let diagnosisBusy = false;
+
+            const compressImage = async file => {
+                if (file.size <= 5 * 1024 * 1024) return file;
+                if (!/^image\/(jpeg|png|webp)$/.test(file.type)) throw new Error('Choose a JPEG, PNG, or WebP image.');
+                const bitmap = await createImageBitmap(file);
+                const scale = Math.min(1, 2600 / Math.max(bitmap.width, bitmap.height));
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.round(bitmap.width * scale);
+                canvas.height = Math.round(bitmap.height * scale);
+                canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+                bitmap.close?.();
+                for (const quality of [0.92, 0.87, 0.82, 0.76]) {
+                    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+                    if (blob && blob.size <= 5 * 1024 * 1024) return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
+                }
+                throw new Error('This image is too large to process. Choose a smaller photo.');
+            };
 
             if (uploadZone && fileInput) {
+                uploadZone.setAttribute('role', 'button');
+                uploadZone.setAttribute('tabindex', '0');
                 uploadZone.addEventListener('click', (e) => {
-                    if (e.target !== fileInput) fileInput.click();
+                    if (!e.target.closest('button')) fileInput.click();
+                });
+                uploadZone.addEventListener('keydown', e => {
+                    if ((e.key === 'Enter' || e.key === ' ') && e.target === uploadZone) {
+                        e.preventDefault();
+                        fileInput.click();
+                    }
                 });
 
-                fileInput.addEventListener('change', (e) => {
+                const selectFile = e => {
                     if (e.target.files && e.target.files[0]) {
-                        selectedFile = e.target.files[0];
+                        const file = e.target.files[0];
+                        if (!/^image\/(jpeg|png|webp)$/.test(file.type)) {
+                            window.Utils?.showToast('Choose a JPEG, PNG, or WebP image.', 'warning');
+                            fileInput.value = '';
+                            return;
+                        }
+                        selectedFile = file;
                         if (fileLabel) fileLabel.textContent = `📷 ${selectedFile.name} (${(selectedFile.size / 1024).toFixed(1)} KB)`;
                         if (previewImg && previewContainer) {
                             const reader = new FileReader();
@@ -78,12 +114,28 @@
                             };
                             reader.readAsDataURL(selectedFile);
                         }
+                        if (cameraInput) cameraInput.value = '';
+                        fileInput.value = '';
                     }
-                });
+                };
+                fileInput.addEventListener('change', selectFile);
+                cameraInput?.addEventListener('change', selectFile);
             }
+
+            cameraBtn?.addEventListener('click', () => cameraInput?.click());
+            replaceBtn?.addEventListener('click', () => fileInput?.click());
+            removeBtn?.addEventListener('click', () => {
+                selectedFile = null;
+                if (fileInput) fileInput.value = '';
+                if (cameraInput) cameraInput.value = '';
+                if (previewImg) previewImg.removeAttribute('src');
+                if (previewContainer) previewContainer.style.display = 'none';
+                if (fileLabel) fileLabel.textContent = 'Choose a photo or take one';
+            });
 
             if (submitBtn) {
                 submitBtn.addEventListener('click', async () => {
+                    if (diagnosisBusy) return;
                     if (!selectedFile) {
                         const lang = (window.I18n && window.I18n.getCurrentLanguage()) || 'en';
                         const cue = lang === 'mr' ? 'कृपया आधी पिकाच्या पानाचा फोटो निवडा किंवा काढा.' : (lang === 'hi' ? 'कृपया पहले फसल की पत्ती की तस्वीर चुनें या खींचें।' : 'Please choose or capture a plant photo first.');
@@ -97,7 +149,15 @@
                     const symptomsVal = document.getElementById('doctor-symptoms-input')?.value.trim() || '';
                     const lang = (window.I18n && window.I18n.getCurrentLanguage()) || 'en';
 
+                    diagnosisBusy = true;
                     const formData = new FormData();
+                    try {
+                        selectedFile = await compressImage(selectedFile);
+                    } catch (compressionError) {
+                        diagnosisBusy = false;
+                        window.Utils?.showToast(compressionError.message, 'warning');
+                        return;
+                    }
                     formData.append('image', selectedFile);
                     if (cropVal) formData.append('crop', cropVal);
                     if (symptomsVal) formData.append('symptoms', symptomsVal);
@@ -111,25 +171,27 @@
                     }
 
                     try {
-                        const res = await (window.API.upload ? window.API.upload('/ai/analyze-crop', formData) : window.API.post('/ai/analyze-crop', formData));
+                        const res = await (window.API.upload ? window.API.upload('/ai/analyze-crop', formData, { timeout: 45000 }) : window.API.post('/ai/analyze-crop', formData, { timeout: 45000 }));
                         const d = res.data?.data || res.data || res.analysis || {};
                         const isUnclear = Boolean(d.isUnclear || res.isUnclear);
-                        const cropName = d.plantIdentified || cropVal || 'Crop Plant';
-                        const problem = d.possibleProblem || res.diagnosis || 'Plant Condition';
-                        const confidence = d.confidenceScore || 75;
-                        const severity = d.severity || 'moderate';
+                        const cropName = d.plantIdentified || 'Not identified';
+                        const problem = d.possibleProblem || res.diagnosis || 'The provider could not identify a problem from this photo.';
+                        const confidence = typeof d.confidenceScore === 'number' && Number.isFinite(d.confidenceScore) ? d.confidenceScore : null;
+                        const confidenceLabel = confidence === null ? 'Not provided' : `${confidence}%`;
+                        const severity = d.severity || null;
+                        const safe = value => window.Utils?.sanitizeHtml ? window.Utils.sanitizeHtml(String(value ?? '')) : String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
                         const badgeColors = { low: '#10b981', moderate: '#f59e0b', high: '#ef4444', critical: '#b91c1c' };
-                        const sevColor = badgeColors[severity] || '#f59e0b';
+                        const sevColor = badgeColors[severity] || '#6b7280';
 
                         if (isUnclear) {
                             resultCard.innerHTML = `
                                 <div style="background:#fffbeb; border:2px solid #fde68a; border-radius:10px; padding:18px;">
                                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
                                         <h4 style="margin:0; color:#b45309; font-size:1.15rem;">⚠️ ${lang === 'mr' ? 'फोटो अस्पष्ट / अचूकता खात्री कमी' : (lang === 'hi' ? 'तस्वीर अस्पष्ट / आत्मविश्वास कम' : 'Image Unclear / Low Diagnosis Confidence')}</h4>
-                                        <span class="badge" style="background:#fef3c7; color:#92400e; font-size:0.8rem; padding:4px 10px; border-radius:12px;">Confidence: ${confidence}%</span>
+                                        <span class="badge" style="background:#fef3c7; color:#92400e; font-size:0.8rem; padding:4px 10px; border-radius:12px;">Confidence: ${confidenceLabel}</span>
                                     </div>
-                                    <p style="margin:0 0 10px 0; font-size:0.95rem; color:#78350f; font-weight:500;">${problem}</p>
+                                    <p style="margin:0 0 10px 0; font-size:0.95rem; color:#78350f; font-weight:500;">${safe(problem)}</p>
                                     <div style="background:white; border-radius:8px; padding:12px; margin-bottom:14px; border:1px solid #fef3c7;">
                                         <strong style="color:#92400e;">${lang === 'mr' ? 'शेतकरी बंधूंसाठी सूचना:' : (lang === 'hi' ? 'किसान भाइयों के लिए सुझाव:' : 'Guidance for Accurate Diagnosis:')}</strong>
                                         <ul style="margin:6px 0 0 20px; padding:0; font-size:0.9rem; color:#451a03; line-height:1.6;">
@@ -146,32 +208,33 @@
                             `;
                         } else {
                             const immediateHtml = Array.isArray(d.immediateActions) && d.immediateActions.length > 0
-                                ? `<ol style="margin:6px 0 10px 20px; padding:0; font-size:0.92rem; color:#374151; line-height:1.6;">${d.immediateActions.map(a => `<li>${a}</li>`).join('')}</ol>`
+                                ? `<ol style="margin:6px 0 10px 20px; padding:0; font-size:0.92rem; color:#374151; line-height:1.6;">${d.immediateActions.map(a => `<li>${safe(a)}</li>`).join('')}</ol>`
                                 : '';
                             const symptomsHtml = Array.isArray(d.symptomsDetected) && d.symptomsDetected.length > 0
-                                ? `<p style="margin:0 0 10px 0; font-size:0.92rem; color:#4b5563;"><strong>🔍 ${lang === 'mr' ? 'दिसलेली लक्षणे:' : (lang === 'hi' ? 'दिखने वाले लक्षण:' : 'Symptoms Detected:')}</strong> ${d.symptomsDetected.join(', ')}</p>`
+                                ? `<p style="margin:0 0 10px 0; font-size:0.92rem; color:#4b5563;"><strong>🔍 ${lang === 'mr' ? 'दिसलेली लक्षणे:' : (lang === 'hi' ? 'दिखने वाले लक्षण:' : 'Symptoms Detected:')}</strong> ${safe(d.symptomsDetected.join(', '))}</p>`
                                 : '';
                             const prevHtml = Array.isArray(d.prevention) && d.prevention.length > 0
-                                ? `<ul style="margin:4px 0 10px 20px; padding:0; font-size:0.9rem; color:#4b5563;">${d.prevention.map(p => `<li>${p}</li>`).join('')}</ul>`
+                                ? `<ul style="margin:4px 0 10px 20px; padding:0; font-size:0.9rem; color:#4b5563;">${d.prevention.map(p => `<li>${safe(p)}</li>`).join('')}</ul>`
                                 : '';
 
                             resultCard.innerHTML = `
                                 <div style="background:var(--surface, #ffffff); border:1px solid #10b981; border-radius:10px; padding:20px; box-shadow:0 4px 12px rgba(16,185,129,0.08);">
                                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; border-bottom:1px solid #f3f4f6; padding-bottom:10px;">
                                         <h4 style="margin:0; color:var(--primary-dark, #065f46); font-size:1.25rem;">🩺 ${lang === 'mr' ? 'पीक रोग निदान अहवाल' : (lang === 'hi' ? 'फसल रोग निदान रिपोर्ट' : 'AI Plant Doctor Diagnosis Report')}</h4>
-                                        <span class="badge" style="background:${sevColor}; color:white; font-size:0.8rem; padding:4px 10px; border-radius:12px; text-transform:uppercase;">${severity} Severity</span>
+                                        <span class="badge" style="background:${sevColor}; color:white; font-size:0.8rem; padding:4px 10px; border-radius:12px; text-transform:uppercase;">${safe(severity || 'Not provided')}</span>
                                     </div>
 
                                     <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px; margin-bottom:14px; background:#f9fafb; padding:12px; border-radius:8px;">
-                                        <div><strong>🌱 ${lang === 'mr' ? 'पीक:' : (lang === 'hi' ? 'फसल:' : 'Crop Identified:')}</strong> ${cropName}</div>
-                                        <div><strong>📊 ${lang === 'mr' ? 'खात्री टक्केवारी:' : (lang === 'hi' ? 'आत्मविश्वास:' : 'Confidence:')}</strong> ${confidence}%</div>
-                                        <div><strong>🦠 ${lang === 'mr' ? 'प्रकार:' : (lang === 'hi' ? 'प्रकार:' : 'Type:')}</strong> ${d.problemType || 'Plant Disease'}</div>
+                                        <div><strong>🌱 ${lang === 'mr' ? 'पीक:' : (lang === 'hi' ? 'फसल:' : 'Crop Identified:')}</strong> ${safe(cropName)}</div>
+                                        <div><strong>📊 ${lang === 'mr' ? 'खात्री टक्केवारी:' : (lang === 'hi' ? 'आत्मविश्वास:' : 'Confidence:')}</strong> ${confidenceLabel}</div>
+                                        ${d.problemType ? `<div><strong>🦠 ${lang === 'mr' ? 'प्रकार:' : (lang === 'hi' ? 'प्रकार:' : 'Type:')}</strong> ${safe(d.problemType)}</div>` : ''}
                                     </div>
 
                                     <div style="background:#ecfdf5; border-left:4px solid #10b981; padding:10px 14px; border-radius:4px; margin-bottom:12px;">
                                         <strong style="color:#065f46; font-size:0.95rem;">⚠️ ${lang === 'mr' ? 'संभाव्य समस्या / रोग / कीड:' : (lang === 'hi' ? 'संभावित समस्या / रोग / कीट:' : 'Possible Problem Identified:')}</strong>
-                                        <div style="font-size:1.15rem; font-weight:700; color:#047857; margin-top:2px;">${problem}</div>
-                                        ${d.likelyCause ? `<div style="font-size:0.88rem; color:#065f46; margin-top:4px;"><em>${d.likelyCause}</em></div>` : ''}
+                                        <div style="font-size:1.15rem; font-weight:700; color:#047857; margin-top:2px;">${safe(problem)}</div>
+                                        ${d.likelyCause ? `<div style="font-size:0.88rem; color:#065f46; margin-top:4px;"><em>${safe(d.likelyCause)}</em></div>` : ''}
+                                        ${Array.isArray(d.possibleCauses) && d.possibleCauses.length ? `<div style="font-size:0.88rem; color:#065f46; margin-top:4px;"><strong>Other possible causes:</strong> ${safe(d.possibleCauses.join(', '))}</div>` : ''}
                                     </div>
 
                                     ${symptomsHtml}
@@ -180,13 +243,13 @@
                                     ${d.treatmentGuidance ? `
                                         <div style="background:#f0fdf4; border:1px solid #bbf7d0; padding:12px 14px; border-radius:8px; margin-bottom:12px; font-size:0.92rem; line-height:1.6; color:#166534;">
                                             <strong>🛡️ ${lang === 'mr' ? 'उपचार व नियंत्रण (Treatment Guidance):' : (lang === 'hi' ? 'उपचार एवं नियंत्रण (Treatment Guidance):' : 'Treatment & IPM Guidance:')}</strong>
-                                            <div style="margin-top:4px;">${d.treatmentGuidance}</div>
+                                            <div style="margin-top:4px;">${safe(typeof d.treatmentGuidance === 'string' ? d.treatmentGuidance : JSON.stringify(d.treatmentGuidance))}</div>
                                         </div>
                                     ` : ''}
 
                                     ${d.plantCare ? `
                                         <div style="margin-bottom:12px; font-size:0.9rem; color:#374151; line-height:1.5;">
-                                            <strong>🌿 ${lang === 'mr' ? 'पीक निगा व पाणी मार्गदर्शन:' : (lang === 'hi' ? 'पौधे की देखभाल व सिंचाई:' : 'Plant Care & Irrigation Guidance:')}</strong> ${d.plantCare} ${d.irrigationGuidance ? d.irrigationGuidance : ''}
+                                            <strong>🌿 ${lang === 'mr' ? 'पीक निगा व पाणी मार्गदर्शन:' : (lang === 'hi' ? 'पौधे की देखभाल व सिंचाई:' : 'Plant Care & Irrigation Guidance:')}</strong> ${safe(d.plantCare)} ${d.irrigationGuidance ? safe(d.irrigationGuidance) : ''}
                                         </div>
                                     ` : ''}
 
@@ -208,8 +271,10 @@
                         }
                     } catch (err) {
                         const cleanErr = window.Utils && window.Utils.cleanErrorMessage ? window.Utils.cleanErrorMessage(err.message) : err.message;
-                        resultCard.innerHTML = `<div class="empty-state" style="padding:20px; color:#ef4444;"><p>Diagnosis request failed: ${cleanErr}</p></div>`;
+                        const escapedErr = window.Utils?.sanitizeHtml ? window.Utils.sanitizeHtml(cleanErr) : String(cleanErr).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+                        resultCard.innerHTML = `<div class="empty-state" style="padding:20px; color:#ef4444;"><p>Diagnosis request failed: ${escapedErr}</p></div>`;
                     } finally {
+                        diagnosisBusy = false;
                         submitBtn.disabled = false;
                         submitBtn.innerHTML = `<span>Diagnose Plant Issue 🔍</span>`;
                     }

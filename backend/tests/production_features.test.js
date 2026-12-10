@@ -5,6 +5,7 @@ const Farm = require('../models/Farm');
 const FarmActivity = require('../models/FarmActivity');
 const Scheme = require('../models/Scheme');
 const imageAnalysisService = require('../services/imageAnalysisService');
+const aiService = require('../services/aiService');
 const weatherService = require('../services/weatherService');
 const fs = require('fs');
 const path = require('path');
@@ -67,50 +68,26 @@ describe('Production-Ready Feature Test Suite', () => {
   // 1. AI Plant Doctor & Image Diagnosis Service
   // ==========================================
   describe('AI Plant Doctor & Disease Diagnosis', () => {
-    it('should diagnose crop symptoms with structured IPM safety guidance', async () => {
-      const buffer = Buffer.from('fake_leaf_image_content');
-      const diagnosis = await imageAnalysisService.analyzePlantHealth(buffer, 'image/jpeg', {
-        crop: 'Tomato',
-        symptoms: 'Yellow spots with dark concentric rings on lower leaves',
+    const validJpeg = Buffer.from([0xff, 0xd8, 0xff, 0x00]);
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('should return only provider-supplied diagnosis data', async () => {
+      const providerDiagnosis = { plantIdentified: 'Tomato', possibleProblem: 'Leaf spot', confidenceScore: 82, severity: 'moderate', symptomsDetected: ['dark spots'], immediateActions: ['Remove affected leaves'], treatmentGuidance: 'Consult local extension service.' };
+      jest.spyOn(aiService, 'analyzeImage').mockResolvedValue(providerDiagnosis);
+      const diagnosis = await imageAnalysisService.analyzePlantHealth(validJpeg, 'image/jpeg', {
         language: 'en'
       });
-
-      expect(diagnosis).toBeDefined();
-      expect(diagnosis.plantIdentified).toBe('Tomato');
-      expect(diagnosis.confidenceScore).toBeGreaterThanOrEqual(0.6);
-      expect(diagnosis.severity).toBeDefined();
-      expect(Array.isArray(diagnosis.symptomsDetected)).toBe(true);
-      expect(Array.isArray(diagnosis.immediateActions)).toBe(true);
-      expect(Array.isArray(diagnosis.plantCare)).toBe(true);
-      expect(diagnosis.treatmentGuidance).toBeDefined();
-      expect(diagnosis.treatmentGuidance.cultural).toBeDefined();
-      expect(diagnosis.treatmentGuidance.safetyWarning).toContain('protective equipment');
+      expect(diagnosis).toEqual(providerDiagnosis);
+      expect(aiService.analyzeImage).toHaveBeenCalledWith(validJpeg, 'image/jpeg', { language: 'en' });
     });
 
-    it('should provide Marathi diagnosis and safety guidance when requested', async () => {
-      const buffer = Buffer.from('fake_cotton_image');
-      const diagnosis = await imageAnalysisService.analyzePlantHealth(buffer, 'image/jpeg', {
-        crop: 'Cotton',
-        symptoms: 'Curling leaves and white insects under leaf',
-        language: 'mr'
-      });
-
-      expect(diagnosis).toBeDefined();
-      expect(diagnosis.treatmentGuidance).toBeDefined();
-      expect(diagnosis.treatmentGuidance.safetyWarning).toBeDefined();
+    it('should reject image content that does not match its MIME type', async () => {
+      await expect(imageAnalysisService.analyzePlantHealth(Buffer.from('not a jpeg'), 'image/jpeg')).rejects.toThrow('Image content does not match');
     });
 
-    it('should handle unclear images gracefully with escalation instructions', async () => {
-      const buffer = Buffer.from('blurry_unclear_sample');
-      const diagnosis = await imageAnalysisService.analyzePlantHealth(buffer, 'image/jpeg', {
-        crop: 'Unknown',
-        symptoms: 'blurry image',
-        language: 'en'
-      });
-
-      expect(diagnosis).toBeDefined();
-      expect(diagnosis.immediateActions.length).toBeGreaterThan(0);
-      expect(diagnosis.immediateActions[0]).toContain('clear, close-up photo');
+    it('should reject unsupported image MIME types', async () => {
+      await expect(imageAnalysisService.analyzePlantHealth(validJpeg, 'image/gif')).rejects.toThrow('Only JPEG, PNG, and WebP images are supported');
     });
   });
 
