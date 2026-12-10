@@ -245,6 +245,36 @@ textarea.form-control { resize: vertical; min-height: 100px; }
 .landing-hero-note a b { margin-left: auto; color: var(--primary); font-size: 1.1rem; }
 .landing-page main > section.main-content { padding-top: 2.5rem !important; }
 .landing-page .main-content > h2 { font-size: 1.6rem; }
+.landing-doctor-card { display: block; color: inherit; text-align: center; text-decoration: none; }
+.landing-doctor-card:hover { transform: translateY(-3px); border-color: #8fa48c; }
+.landing-doctor-icon { display: inline-flex; align-items: center; justify-content: center; background: #e5ece1; color: var(--primary-dark); font-size: 1.7rem; }
+.assistant-page-intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 1.5rem; margin-bottom: 1.25rem; padding: 0 0 1.25rem; border-bottom: 1px solid var(--border-color); }
+.assistant-page-intro h1 { margin: 0 0 .45rem; color: var(--primary-dark); font-size: clamp(1.7rem, 3vw, 2.25rem); }
+.assistant-page-intro p:not(.assistant-eyebrow) { max-width: 650px; margin: 0; color: var(--text-secondary); }
+.assistant-eyebrow { margin: 0 0 .55rem; color: var(--primary); font-size: .73rem; font-weight: 700; letter-spacing: .12em; }
+.assistant-languages { display: flex; gap: .4rem; flex-shrink: 0; }
+.assistant-languages span { padding: .35rem .55rem; border: 1px solid var(--border-color); border-radius: 4px; color: var(--text-secondary); font-size: .78rem; font-weight: 600; }
+.assistant-suggestions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin: 0 0 .85rem; }
+.assistant-suggestions > span { margin-right: .2rem; color: var(--text-secondary); font-size: .83rem; }
+.assistant-suggestions button { min-height: 36px; padding: .4rem .7rem; border: 1px solid var(--border-color); border-radius: 5px; background: var(--surface); color: var(--text-primary); font: inherit; font-size: .83rem; cursor: pointer; transition: background var(--transition), border-color var(--transition); }
+.assistant-suggestions button:hover { border-color: var(--primary-light); background: #edf2eb; }
+.assistant-chat { height: min(66vh, 700px) !important; min-height: 420px; border-color: #d4d9d0; border-radius: 9px; box-shadow: var(--shadow-sm); }
+.assistant-chat .chat-messages { padding: clamp(1rem, 2vw, 1.5rem); gap: 1.1rem; }
+.assistant-chat .chat-bubble { padding: .85rem 1rem; line-height: 1.65; }
+.assistant-chat .chat-bubble.assistant { background: #f4f6f0; border-color: #e2e5dc; }
+.chat-composer { display: block; padding: .85rem; background: var(--surface); }
+.chat-composer-field { display: block; width: 100%; min-height: 72px; max-height: 150px; resize: vertical; border-color: #d3d8cf; background: #fff; font-size: 1rem; }
+.chat-composer-toolbar { display: flex; align-items: center; gap: .55rem; padding-top: .65rem; }
+.composer-utility, .chat-composer .voice-btn { width: 42px; height: 42px; min-width: 42px; padding: .6rem; border: 1px solid var(--border-color); border-radius: 6px; background: var(--surface); color: var(--text-secondary); }
+.chat-composer .voice-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
+.chat-composer .voice-btn:hover, .composer-utility:hover { border-color: var(--primary-light); background: #edf2eb; color: var(--primary-dark); }
+.chat-composer .voice-btn.active { border-color: #bc6457; background: #fff1ee; color: #a83f35; animation: mic-breathe 1.4s ease-in-out infinite; }
+.chat-composer .voice-btn.processing { color: var(--warning); }
+.chat-composer-hint { flex: 1; color: var(--text-secondary); font-size: .78rem; }
+.chat-send-btn { min-width: 92px; }
+.chat-status { display: none; align-items: center; gap: .6rem; margin: 0; padding: .65rem 1rem; border-top: 1px solid var(--border-color); color: var(--text-secondary); font-size: .85rem; }
+.chat-status.is-recording::before { width: 8px; height: 8px; border-radius: 50%; background: #b44437; content: ''; animation: mic-breathe 1.4s ease-in-out infinite; }
+@keyframes mic-breathe { 50% { box-shadow: 0 0 0 5px rgba(180,68,55,.12); } }
 @keyframes doctor-spin { to { transform: rotate(360deg); } }
 @keyframes result-arrive { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
 

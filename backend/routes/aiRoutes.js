@@ -6,6 +6,7 @@ const { aiLimiter } = require('../middleware/rateLimiter');
 const controller = require('../controllers/aiController');
 
 router.post('/chat', auth, aiLimiter, controller.chat);
+router.post('/transcribe', auth, aiLimiter, controller.transcribeAudio);
 router.get('/conversations', auth, controller.getConversations);
 router.get('/conversations/:id', auth, controller.getConversation);
 const trackImageUpload = (req, res, next) => { req.aiUploadStartedAt = Date.now(); next(); };

@@ -7,6 +7,32 @@ const AIConversation = require('../models/AIConversation');
 const { randomUUID } = require('crypto');
 const faqService = require('../services/faqService');
 
+exports.transcribeAudio = async (req, res) => {
+  try {
+    const { audio, mimeType, language = 'en' } = req.body || {};
+    const supportedTypes = new Set(['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav', 'audio/aac', 'audio/flac']);
+    const normalizedMime = typeof mimeType === 'string' ? mimeType.split(';')[0].trim().toLowerCase() : '';
+    if (typeof audio !== 'string' || !audio || !supportedTypes.has(normalizedMime)) {
+      return res.status(400).json(error('A supported audio recording is required.'));
+    }
+    const encoded = audio.replace(/^data:[^,]+,/, '');
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+      return res.status(400).json(error('The audio recording could not be read. Please record again.'));
+    }
+    const audioBuffer = Buffer.from(encoded, 'base64');
+    if (!audioBuffer.length || audioBuffer.length > 5 * 1024 * 1024) {
+      return res.status(audioBuffer.length ? 413 : 400).json(error(audioBuffer.length ? 'Audio must be under 5 MB.' : 'No audio was captured. Please try again.'));
+    }
+    const transcript = await aiService.transcribeAudio(audioBuffer, normalizedMime, ['en', 'mr', 'hi'].includes(language) ? language : 'en');
+    return res.json({ success: true, transcript });
+  } catch (err) {
+    logger.error(`AI audio transcription failed: ${err.message}`);
+    const isUnconfigured = err.message.includes('not configured');
+    const status = isUnconfigured ? 503 : (err.response?.status === 429 ? 429 : 502);
+    return res.status(status).json(error(isUnconfigured ? err.message : 'Voice transcription is temporarily unavailable. Please try again or type your message.'));
+  }
+};
+
 exports.chat = async (req, res) => {
   const requestId = randomUUID();
   const startedAt = Date.now();

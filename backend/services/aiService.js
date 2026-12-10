@@ -86,6 +86,34 @@ CRITICAL AGRICULTURAL SAFETY & CHEMICAL DIRECTIVES:
     }
   }
 
+  async transcribeAudio(audioBuffer, mimeType, language = 'en') {
+    if (this.getProvider() !== 'gemini' || !this.getApiKey()) {
+      throw new Error('Gemini voice transcription is not configured.');
+    }
+    const langNames = { en: 'English', mr: 'Marathi', hi: 'Hindi' };
+    const languageName = langNames[language] || 'the language spoken in the audio';
+    const baseUrl = (process.env.GEMINI_API_URL || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
+    const endpoint = `${baseUrl}/models/${this.getModel()}:generateContent`;
+    const response = await this._postWithTransientRetry(endpoint, {
+      contents: [{
+        role: 'user',
+        parts: [
+          { text: `Transcribe the spoken words in this short audio clip exactly in ${languageName}. Return only the transcript, without answering or summarizing. If no speech is intelligible, return an empty string.` },
+          { inline_data: { mime_type: mimeType, data: audioBuffer.toString('base64') } }
+        ]
+      }],
+      generationConfig: { temperature: 0, maxOutputTokens: 256 }
+    }, {
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.getApiKey() },
+      timeout: Number(process.env.AI_TRANSCRIPTION_TIMEOUT_MS) || 40000
+    });
+    return (response.data?.candidates?.[0]?.content?.parts || [])
+      .filter(part => typeof part.text === 'string' && !part.thought)
+      .map(part => part.text)
+      .join(' ')
+      .trim();
+  }
+
   _getLanguageInstruction(lang) {
     if (!lang || lang === 'en') return '';
     if (lang === 'hi') return '\n\nIMPORTANT: Please respond completely in Hindi (हिंदी).';

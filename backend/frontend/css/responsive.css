@@ -15,6 +15,11 @@
 @media (max-width: 768px) {
   .landing-hero-inner { grid-template-columns: 1fr; gap: 1.5rem; }
   .landing-hero-note { max-width: 560px; }
+  .assistant-page-intro { align-items: flex-start; flex-direction: column; gap: .9rem; }
+  .assistant-chat { height: min(58dvh, 600px) !important; min-height: 340px; }
+  .assistant-suggestions { flex-wrap: nowrap; overflow-x: auto; padding-bottom: .35rem; }
+  .assistant-suggestions > span { flex: 0 0 auto; }
+  .assistant-suggestions button { flex: 0 0 auto; }
   .chat-container { height: 60vh; min-height: 320px; }
   .chat-bubble { max-width: 95%; }
   .chat-input { flex-wrap: wrap; }
@@ -120,6 +125,11 @@
   #doctor-submit-btn { width: 100%; }
   #doctor-result-card a.btn { width: 100%; }
   .global-search-backdrop { padding-top: 8vh; }
+  .assistant-chat { height: 52dvh !important; min-height: 300px; }
+  .chat-composer { padding: .65rem; }
+  .chat-composer-hint { display: none; }
+  .chat-composer-toolbar { gap: .45rem; }
+  .chat-send-btn { margin-left: auto; }
   
   .stat-card {
     flex-direction: column;

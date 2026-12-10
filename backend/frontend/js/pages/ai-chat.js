@@ -29,6 +29,15 @@
             const imageBtn = document.getElementById('chat-image-btn') || document.getElementById('ai-image-btn');
             const fileInput = document.getElementById('chat-image-input') || document.getElementById('ai-file-input');
 
+            document.querySelectorAll('[data-chat-prompt]').forEach(button => {
+                button.addEventListener('click', () => {
+                    if (!input) return;
+                    input.value = button.textContent.trim();
+                    input.focus();
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                });
+            });
+
             if (sendBtn && input) {
                 sendBtn.addEventListener('click', () => this.sendMessage());
                 input.addEventListener('keydown', (e) => {
@@ -44,22 +53,20 @@
                 const updateVoiceBtnUI = (state, lang) => {
                     const currentLang = (window.I18n && window.I18n.getCurrentLanguage()) || 'en';
                     if (state === 'listening') {
-                        voiceBtn.classList.add('voice-listening-pulse');
-                        voiceBtn.style.color = '#ef4444';
-                        voiceBtn.style.background = 'rgba(239, 68, 68, 0.15)';
-                        voiceBtn.title = currentLang === 'mr' ? 'ऐकत आहे... थांबवण्यासाठी क्लिक करा' : (currentLang === 'hi' ? 'सुन रहा है... रोकने के लिए क्लिक करें' : 'Listening... Click to stop');
+                        voiceBtn.classList.add('active');
+                        voiceBtn.setAttribute('aria-pressed', 'true');
+                        voiceBtn.title = currentLang === 'mr' ? 'रेकॉर्डिंग थांबवा' : (currentLang === 'hi' ? 'रिकॉर्डिंग रोकें' : 'Stop recording');
                         this.showVoiceStatus(window.Voice ? window.Voice.getLocalizedMessage('listening', currentLang) : 'Listening...');
                     } else if (state === 'processing') {
-                        voiceBtn.classList.remove('voice-listening-pulse');
-                        voiceBtn.style.color = '#f59e0b';
-                        voiceBtn.style.background = '';
-                        voiceBtn.title = 'Processing voice...';
+                        voiceBtn.classList.remove('active');
+                        voiceBtn.classList.add('processing');
+                        voiceBtn.setAttribute('aria-pressed', 'false');
+                        voiceBtn.title = currentLang === 'mr' ? 'आवाजाचे लिखाण होत आहे' : (currentLang === 'hi' ? 'आवाज़ का लिप्यंतरण हो रहा है' : 'Transcribing voice');
                         this.showVoiceStatus(currentLang === 'mr' ? 'आवाज प्रक्रिया सुरू आहे...' : (currentLang === 'hi' ? 'वॉयस प्रोसेस हो रहा है...' : 'Processing speech...'));
                     } else {
-                        voiceBtn.classList.remove('voice-listening-pulse');
-                        voiceBtn.style.color = '';
-                        voiceBtn.style.background = '';
-                        voiceBtn.title = currentLang === 'mr' ? 'माइकने बोला (व्हॉइस इनपुट)' : (currentLang === 'hi' ? 'माइक से बोलें (वॉयस इनपुट)' : 'Voice Input (Speak)');
+                        voiceBtn.classList.remove('active', 'processing');
+                        voiceBtn.setAttribute('aria-pressed', 'false');
+                        voiceBtn.title = currentLang === 'mr' ? 'व्हॉइस संदेश रेकॉर्ड करा' : (currentLang === 'hi' ? 'वॉइस संदेश रिकॉर्ड करें' : 'Record a voice message');
                         this.hideVoiceStatus();
                     }
                 };
@@ -90,7 +97,7 @@
                                 input.value = transcript;
                                 input.focus();
                             }
-                            const cue = lang === 'mr' ? 'आवाज ओळखला. आपण पाठवण्यापूर्वी बदल करू शकता.' : (lang === 'hi' ? 'आवाज़ पहचानी गई। आप भेजने से पहले बदलाव कर सकते हैं।' : 'Voice recognized. You can edit before sending.');
+                            const cue = lang === 'mr' ? 'आवाजाचे लिखाण झाले. पाठवण्यापूर्वी बदल करू शकता.' : (lang === 'hi' ? 'आवाज़ लिख दी गई है। भेजने से पहले बदल सकते हैं।' : 'Transcription ready. Review it before sending.');
                             if (window.Utils && window.Utils.showToast) {
                                 window.Utils.showToast(cue, 'info', 2500);
                             }
@@ -116,11 +123,14 @@
             if (!banner) {
                 banner = document.createElement('div');
                 banner.id = 'voice-status-banner';
-                banner.style.cssText = 'padding:6px 12px; margin-bottom:8px; background:#fef3c7; color:#92400e; border-radius:6px; font-size:0.85rem; display:flex; align-items:center; gap:6px; animation:fadeIn 0.2s ease;';
+                banner.className = 'chat-status';
+                banner.setAttribute('role', 'status');
+                banner.setAttribute('aria-live', 'polite');
                 const container = document.querySelector('.chat-container');
                 if (container) container.insertBefore(banner, container.querySelector('.chat-input'));
             }
-            banner.innerHTML = `<span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:#ef4444; animation:pulse 1s infinite;"></span> ${window.Utils ? window.Utils.sanitizeHtml(message) : message}`;
+            banner.textContent = message;
+            banner.classList.toggle('is-recording', window.Voice?.isListening === true);
             banner.style.display = 'flex';
         },
 

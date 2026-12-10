@@ -77,7 +77,7 @@ window.API = {
                 error = new Error('Network request timed out. Please check your connection.');
             }
             console.error('API Error:', error);
-            if (window.Utils && error.message !== 'Session expired') {
+            if (window.Utils && error.message !== 'Session expired' && !endpoint.includes('/ai/transcribe')) {
                 const clean = window.Utils.cleanErrorMessage ? window.Utils.cleanErrorMessage(error.message) : error.message;
                 window.Utils.showToast(clean, 'error');
             }
