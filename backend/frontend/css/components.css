@@ -229,6 +229,22 @@ textarea.form-control { resize: vertical; min-height: 100px; }
 .global-search-result { display: block; padding: .75rem .85rem; border-radius: 6px; color: var(--text-primary); }
 .global-search-result:hover, .global-search-result:focus-visible { background: #edf2eb; color: var(--primary-dark); }
 .global-search-result small { display: block; color: var(--text-secondary); }
+.landing-hero { padding: clamp(2rem, 5vw, 4rem) 1.25rem !important; background: #e9eee5; border-bottom: 1px solid #d8ded3; }
+.landing-hero-inner { width: min(1080px, 100%); margin-inline: auto; display: grid; grid-template-columns: 1.4fr .8fr; align-items: center; gap: clamp(2rem, 7vw, 6rem); text-align: left; }
+.landing-hero-copy { max-width: 650px; }
+.landing-eyebrow, .landing-hero-note > p { margin: 0 0 .8rem; color: var(--primary); font-size: .75rem; font-weight: 700; letter-spacing: .12em; }
+.landing-hero h1 { max-width: 610px; margin: 0 0 .7rem; color: var(--primary-dark) !important; font-size: clamp(2rem, 4vw, 3rem) !important; line-height: 1.12; }
+.landing-hero h2 { margin: 0 0 1rem; color: var(--text-secondary) !important; font-size: clamp(1.05rem, 1.7vw, 1.35rem); font-weight: 500; }
+.landing-intro { max-width: 530px; margin: 0 0 1.3rem; color: #4f5f54; font-size: 1.05rem; }
+.landing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 1.1rem; }
+.landing-secondary-link { font-weight: 600; }
+.landing-hero-note { padding: 1.1rem 1.25rem; border-left: 3px solid var(--accent); background: rgba(255,254,250,.72); }
+.landing-hero-note > p { color: var(--text-secondary); letter-spacing: .09em; }
+.landing-hero-note a { display: flex; align-items: center; gap: .75rem; padding: .8rem 0; border-top: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; }
+.landing-hero-note a > span:first-child { color: var(--primary-light); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.landing-hero-note a b { margin-left: auto; color: var(--primary); font-size: 1.1rem; }
+.landing-page main > section.main-content { padding-top: 2.5rem !important; }
+.landing-page .main-content > h2 { font-size: 1.6rem; }
 @keyframes doctor-spin { to { transform: rotate(360deg); } }
 @keyframes result-arrive { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
 

@@ -13,6 +13,8 @@
 }
 
 @media (max-width: 768px) {
+  .landing-hero-inner { grid-template-columns: 1fr; gap: 1.5rem; }
+  .landing-hero-note { max-width: 560px; }
   .chat-container { height: 60vh; min-height: 320px; }
   .chat-bubble { max-width: 95%; }
   .chat-input { flex-wrap: wrap; }

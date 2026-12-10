@@ -16,7 +16,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
 
-<body>
+<body class="landing-page">
   <div class="app-layout" style="display: block;">
     <!-- Public Header -->
     <header class="topbar" style="position: fixed; width: 100%; top: 0; background: var(--surface); z-index: 100;">
@@ -36,12 +36,27 @@
 
     <main style="padding-top: 80px;">
       <!-- Hero Section -->
-      <section style="text-align: center; padding: 4rem 1rem; background: var(--bg-color);">
-        <h1 style="font-size: 3rem; color: var(--primary-dark);" data-i18n="hero_title">Smart Farming, Better Future
+      <section class="landing-hero">
+        <div class="landing-hero-inner">
+        <div class="landing-hero-copy">
+        <p class="landing-eyebrow" data-i18n="landing_eyebrow">FARM SUPPORT, THROUGH THE SEASON</p>
+        <h1 data-i18n="hero_title">Smart Farming, Better Future
         </h1>
-        <h2 style="color: var(--text-secondary); margin-bottom: 2rem;" data-i18n="hero_subtitle">हुशार शेती, उज्वल
+        <h2 data-i18n="hero_subtitle">हुशार शेती, उज्वल
           भविष्य</h2>
-        <a href="/pages/register.html" class="btn btn-primary btn-lg" data-i18n="get_started">Get Started</a>
+        <p class="landing-intro" data-i18n="landing_intro">Practical crop guidance, timely local information, and clear next steps for your farm.</p>
+        <div class="landing-actions">
+          <a href="/pages/register.html" class="btn btn-primary btn-lg" data-i18n="get_started">Get Started</a>
+          <a href="/pages/pests-diseases.html#plant-doctor" class="landing-secondary-link"><span data-i18n="landing_doctor_cta">Explore AI Plant Doctor</span> <span aria-hidden="true">→</span></a>
+        </div>
+        </div>
+        <div class="landing-hero-note" aria-label="Farming tools at a glance">
+          <p data-i18n="landing_tools">TOOLS FOR THE SEASON</p>
+          <a href="/pages/weather.html"><span>01</span> <span data-i18n="nav_weather">Local weather</span> <b aria-hidden="true">↗</b></a>
+          <a href="/pages/market-prices.html"><span>02</span> <span data-i18n="nav_market">Market prices</span> <b aria-hidden="true">↗</b></a>
+          <a href="/pages/crop-recommendation.html"><span>03</span> <span data-i18n="nav_crops">Crop planning</span> <b aria-hidden="true">↗</b></a>
+        </div>
+        </div>
       </section>
 
       <!-- Features Section -->

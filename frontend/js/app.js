@@ -194,7 +194,7 @@ function setupGlobalSearch() {
         results.replaceChildren();
         if (!found.length) { const empty = document.createElement('p'); empty.className = 'text-secondary'; empty.textContent = 'No matching tools or pages. Try “weather”, “disease” or “market”.'; results.append(empty); return; }
         found.forEach(([title, hint, href]) => {
-            const a = document.createElement('a'); a.className = 'global-search-result'; a.href = href; a.setAttribute('role', 'option');
+            const a = document.createElement('a'); a.className = 'global-search-result'; a.href = href.startsWith('/') ? href : `/pages/${href}`; a.setAttribute('role', 'option');
             const name = document.createElement('span'); name.textContent = title;
             const detail = document.createElement('small'); detail.textContent = hint;
             a.append(name, detail); results.append(a);
