@@ -92,13 +92,18 @@
                         window.Voice.stop();
                     } else {
                         const lang = (window.I18n && window.I18n.getCurrentLanguage()) || 'en';
-                        window.Voice.start(lang, (transcript) => {
+                        const draftBeforeRecording = input?.value || '';
+                        window.Voice.start(lang, (transcript, meta = {}) => {
                             if (input) {
-                                input.value = transcript;
+                                const prefix = draftBeforeRecording.trim();
+                                input.value = prefix ? `${prefix}${prefix.endsWith(' ') ? '' : ' '}${transcript}` : transcript;
                                 input.focus();
+                                input.setAttribute('aria-label', meta.interim
+                                    ? (lang === 'mr' ? 'बोललेले शब्द दिसत आहेत; थांबल्यावर तपासून दुरुस्त करा' : lang === 'hi' ? 'बोले गए शब्द दिख रहे हैं; रुकने पर जाँचें और सुधारें' : 'Speech appears here live; review and edit when done')
+                                    : (lang === 'mr' ? 'पाठवण्यापूर्वी बोललेले शब्द तपासा आणि दुरुस्त करा' : lang === 'hi' ? 'भेजने से पहले बोले गए शब्द जाँचें और सुधारें' : 'Review and edit the transcript before sending'));
                             }
-                            const cue = lang === 'mr' ? 'आवाजाचे लिखाण झाले. पाठवण्यापूर्वी बदल करू शकता.' : (lang === 'hi' ? 'आवाज़ लिख दी गई है। भेजने से पहले बदल सकते हैं।' : 'Transcription ready. Review it before sending.');
-                            if (window.Utils && window.Utils.showToast) {
+                            if (!meta.interim && meta.source === 'gemini' && window.Utils?.showToast) {
+                                const cue = lang === 'mr' ? 'आवाजाचे लिखाण झाले. पाठवण्यापूर्वी तपासा व दुरुस्त करा.' : (lang === 'hi' ? 'आवाज़ लिख दी गई है। भेजने से पहले जाँचें और सुधारें।' : 'Transcription ready. Review and edit before sending.');
                                 window.Utils.showToast(cue, 'info', 2500);
                             }
                         });
@@ -330,6 +335,7 @@
             // Format linebreaks cleanly
             bubble.textContent = text;
             bubble.style.whiteSpace = 'pre-wrap';
+            if (sender === 'assistant') window.SpeechReader?.attach(bubble, text);
             container.appendChild(bubble);
             container.scrollTop = container.scrollHeight;
         },
@@ -340,6 +346,7 @@
             const wrapper = document.createElement('div');
             wrapper.className = 'chat-bubble assistant';
             wrapper.innerHTML = html;
+            window.SpeechReader?.attach(wrapper, () => wrapper.innerText.replace(/^🔊\s*(Listen|ऐका|सुनें)\s*/, ''));
             container.appendChild(wrapper);
             container.scrollTop = container.scrollHeight;
         },

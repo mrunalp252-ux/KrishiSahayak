@@ -262,6 +262,9 @@ textarea.form-control { resize: vertical; min-height: 100px; }
 .assistant-chat .chat-messages { padding: clamp(1rem, 2vw, 1.5rem); gap: 1.1rem; }
 .assistant-chat .chat-bubble { padding: .85rem 1rem; line-height: 1.65; }
 .assistant-chat .chat-bubble.assistant { background: #f4f6f0; border-color: #e2e5dc; }
+.speech-reader-btn { display: inline-flex; align-items: center; margin: 0 0 .65rem; min-height: 36px; font-weight: 600; }
+.assistant-chat .chat-bubble .speech-reader-btn { display: flex; width: fit-content; }
+.chat-composer-hint { color: var(--text-muted, #647067); font-size: .78rem; line-height: 1.35; }
 .chat-composer { display: block; padding: .85rem; background: var(--surface); }
 .chat-composer-field { display: block; width: 100%; min-height: 72px; max-height: 150px; resize: vertical; border-color: #d3d8cf; background: #fff; font-size: 1rem; }
 .chat-composer-toolbar { display: flex; align-items: center; gap: .55rem; padding-top: .65rem; }

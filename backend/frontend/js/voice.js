@@ -12,6 +12,8 @@
         recordingTimer: null,
         cancelled: false,
         isStarting: false,
+        recognition: null,
+        liveTranscript: '',
 
         isSupported() {
             return typeof window !== 'undefined' &&
@@ -69,6 +71,7 @@
 
         async start(langCode, onResult, onError) {
             if (this.isStarting) return false;
+            if (this.state === 'processing') return false;
             if (this.isListening && this.recorder) { this.stop(); return false; }
             if (!this.isSupported()) {
                 const msg = this.getLocalizedMessage('unsupported', langCode);
@@ -82,6 +85,7 @@
             this.cancelled = false;
             this.isStarting = true;
             this.chunks = [];
+            this.liveTranscript = '';
             try {
                 this.stream = await navigator.mediaDevices.getUserMedia({
                     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
@@ -90,6 +94,30 @@
                     .find(type => MediaRecorder.isTypeSupported(type));
                 this.recorder = preferred ? new MediaRecorder(this.stream, { mimeType: preferred }) : new MediaRecorder(this.stream);
                 this.recorder.ondataavailable = event => { if (event.data?.size) this.chunks.push(event.data); };
+                const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+                if (SpeechRecognition) {
+                    try {
+                        this.recognition = new SpeechRecognition();
+                        this.recognition.lang = this.getLanguageCode(this.activeLang);
+                        this.recognition.continuous = true;
+                        this.recognition.interimResults = true;
+                        this.recognition.onresult = event => {
+                            let finalText = '';
+                            let interimText = '';
+                            for (let i = 0; i < event.results.length; i++) {
+                                const result = event.results[i];
+                                if (result.isFinal) finalText += result[0].transcript + ' ';
+                                else interimText += result[0].transcript;
+                            }
+                            this.liveTranscript = `${finalText}${interimText}`.trim();
+                            if (this.liveTranscript) onResult?.(this.liveTranscript, { interim: Boolean(interimText), source: 'live' });
+                        };
+                        // Keep recording so Gemini can transcribe if browser dictation is unavailable.
+                        this.recognition.onerror = () => {};
+                        this.recognition.onend = () => {};
+                        this.recognition.start();
+                    } catch (_) { this.recognition = null; }
+                }
                 this.recorder.onerror = event => {
                     const err = event.error || new Error('Recording failed');
                     this.releaseStream(); this.setState('error', { error: 'recording' });
@@ -111,6 +139,9 @@
                         return;
                     }
                     this.setState('processing');
+                    // Give the browser's live recognizer a moment to deliver its final words.
+                    await new Promise(resolve => setTimeout(resolve, 800));
+                    if (this.liveTranscript) { this.setState('idle'); return; }
                     try {
                         const base64 = await new Promise((resolve, reject) => {
                             const reader = new FileReader();
@@ -122,10 +153,14 @@
                             audio: base64, mimeType, language: this.activeLang
                         }, { timeout: 45000 });
                         const transcript = response.transcript || response.data?.transcript || '';
-                        if (!transcript.trim()) throw new Error('No clear speech was found. Please try again or type your message.');
-                        onResult?.(transcript.trim());
+                        if (!transcript.trim()) {
+                            if (this.liveTranscript) { this.setState('idle'); return; }
+                            throw new Error('No clear speech was found. Please try again or type your message.');
+                        }
+                        if (!this.liveTranscript) onResult?.(transcript.trim(), { interim: false, source: 'gemini' });
                         this.setState('idle');
                     } catch (err) {
+                        if (this.liveTranscript) { this.setState('idle'); return; }
                         this.setState('error', { error: 'transcription' });
                         const message = err.message?.includes('No clear speech') ? err.message : this.getLocalizedMessage('network');
                         window.Utils?.showToast(message, 'error', 4500);
@@ -154,6 +189,8 @@
             this.recordingTimer = null;
             if (this.recorder?.state === 'recording') {
                 this.setState('processing');
+                try { this.recognition?.stop(); } catch (_) {}
+                this.recognition = null;
                 this.recorder.stop();
             } else if (this.isListening) {
                 this.releaseStream(); this.setState('idle');
@@ -162,6 +199,8 @@
 
         cancel() {
             this.cancelled = true;
+            try { this.recognition?.abort(); } catch (_) {}
+            this.recognition = null;
             clearTimeout(this.recordingTimer);
             if (this.recorder?.state === 'recording') this.recorder.stop();
             else { this.releaseStream(); this.setState('idle'); }

@@ -316,6 +316,7 @@
                                 </div>
                             `;
                         }
+                        window.SpeechReader?.attach(resultCard, () => resultCard.innerText.replace(/^🔊\s*(Listen|ऐका|सुनें)\s*/, ''), lang);
                     } catch (err) {
                         const cleanErr = window.Utils && window.Utils.cleanErrorMessage ? window.Utils.cleanErrorMessage(err.message) : err.message;
                         const escapedErr = window.Utils?.sanitizeHtml ? window.Utils.sanitizeHtml(cleanErr) : String(cleanErr).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

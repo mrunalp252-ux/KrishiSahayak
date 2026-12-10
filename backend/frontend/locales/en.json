@@ -260,7 +260,7 @@
   "assistant_prompt_crop": "What should I do about yellow leaves?",
   "assistant_prompt_weather": "Is it safe to spray before rain?",
   "assistant_prompt_market": "How do I compare today's market prices?",
-  "assistant_voice_hint": "Tap mic to record · tap again to transcribe",
+  "assistant_voice_hint": "Speak and review the words here · edit before sending",
   "feat_weather": "Hyperlocal Weather",
   "feat_weather_desc": "Accurate 7-day forecast with agricultural advisories",
   "feat_market": "Real-time Mandi Prices",
