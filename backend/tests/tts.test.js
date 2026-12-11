@@ -16,7 +16,9 @@ describe('Google Cloud Text-to-Speech API & Service', () => {
     'GOOGLE_TTS_CREDENTIALS_FILE',
     'GOOGLE_APPLICATION_CREDENTIALS',
     'GOOGLE_CLOUD_TTS_API_KEY',
-    'GOOGLE_TTS_API_KEY'
+    'GOOGLE_TTS_API_KEY',
+    'GEMINI_API_KEY',
+    'AI_API_KEY'
   ];
 
   beforeAll(async () => {
@@ -216,5 +218,34 @@ describe('Google Cloud Text-to-Speech API & Service', () => {
     for (const chunk of chunks) {
       expect(Buffer.byteLength(chunk, 'utf8')).toBeLessThanOrEqual(3800);
     }
+  });
+
+  it('uses configured GEMINI_API_KEY for Marathi, Hindi, and Indian English TTS and wraps PCM into WAV', async () => {
+    process.env.GEMINI_API_KEY = 'fake-gemini-key';
+    const rawPcm = Buffer.alloc(64, 0x2A);
+
+    const postSpy = jest.spyOn(axios, 'post').mockResolvedValue({
+      data: {
+        candidates: [{
+          content: {
+            parts: [{ inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: rawPcm.toString('base64') } }]
+          }
+        }]
+      }
+    });
+
+    const mrRes = await request(app)
+      .post('/api/ai/tts')
+      .set('Authorization', `Bearer ${farmerToken}`)
+      .send({ text: '## कापूस सल्ला\n1. **पाणी द्या**.', language: 'mr', rate: 1.2 });
+
+    expect(mrRes.statusCode).toBe(200);
+    expect(mrRes.headers['content-type']).toContain('audio/wav');
+    expect(mrRes.headers['x-tts-language']).toBe('mr-IN');
+    expect(mrRes.headers['x-tts-provider']).toBe('gemini-tts');
+    expect(mrRes.body.slice(0, 4).toString()).toBe('RIFF');
+    expect(mrRes.body.slice(8, 12).toString()).toBe('WAVE');
+    expect(mrRes.body.length).toBe(44 + rawPcm.length);
+    expect(postSpy.mock.calls[0][2].headers['x-goog-api-key']).toBe('fake-gemini-key');
   });
 });

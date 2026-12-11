@@ -69,15 +69,22 @@
         </div>
       </header>
 
-      <main class="main-content">
+      <main class="main-content assistant-main">
         <section class="assistant-page-intro" aria-labelledby="assistant-welcome-title">
-          <div>
-            <p class="assistant-eyebrow">KRISHI SAHAYAK · FIELD DESK</p>
+          <div class="assistant-intro-copy">
+            <div class="assistant-badge-row">
+              <p class="assistant-eyebrow">KRISHI SAHAYAK · FIELD DESK</p>
+              <span class="assistant-live-pill"><span class="assistant-live-dot" aria-hidden="true"></span>Gemini AI</span>
+            </div>
             <h1 id="assistant-welcome-title" data-i18n="assistant_welcome">Your farming companion</h1>
             <p data-i18n="assistant_intro">Ask in English, Marathi or Hindi. Share what you see in the field and get practical next steps.</p>
           </div>
           <div class="assistant-preferences">
-            <div class="assistant-languages" aria-label="Available languages"><span>EN</span><span>मराठी</span><span>हिंदी</span></div>
+            <div class="assistant-languages" role="group" aria-label="Chat language">
+              <button type="button" class="assistant-lang-btn" data-lang="en">EN</button>
+              <button type="button" class="assistant-lang-btn" data-lang="mr">मराठी</button>
+              <button type="button" class="assistant-lang-btn" data-lang="hi">हिंदी</button>
+            </div>
             <div class="assistant-speech-settings">
               <label class="speech-auto-read"><input type="checkbox" id="speech-auto-read"><span data-i18n="assistant_auto_read">Read new answers aloud automatically</span></label>
               <label class="speech-rate-label" for="speech-rate"><span data-i18n="assistant_speech_speed">Speaking speed</span>
@@ -88,9 +95,6 @@
             </div>
           </div>
         </section>
-        <div class="disclaimer" data-i18n="ai_disclaimer">
-          AI advice is generated automatically. Please verify critical information with local agricultural experts.
-        </div>
 
         <div class="assistant-suggestions" aria-label="Suggested questions">
           <span data-i18n="assistant_try">Try asking</span>
@@ -101,20 +105,27 @@
 
         <div class="chat-container assistant-chat">
           <div class="chat-messages" id="chat-messages">
-            <div class="chat-bubble assistant" data-i18n="ai_greeting">
-              Namaste! I am your Krishi Sahayak AI Assistant. How can I help you with your farming today? You can ask about crops, pests, fertilizers, or weather.
+            <div class="chat-bubble assistant">
+              <div class="chat-bubble-meta"><span class="chat-avatar">🌱</span><span class="chat-sender">Krishi Sahayak AI</span></div>
+              <div class="chat-bubble-body" data-i18n="ai_greeting">
+                Namaste! I am your Krishi Sahayak AI Assistant. How can I help you with your farming today? You can ask about crops, pests, fertilizers, or weather.
+              </div>
             </div>
           </div>
           <div class="chat-input chat-composer">
             <input type="file" id="chat-image-input" accept="image/jpeg,image/png,image/webp" style="display:none">
             <textarea class="form-control chat-composer-field" id="chat-input" rows="2" placeholder="Type your message..." aria-label="Type your farming question" aria-live="polite"></textarea>
             <div class="chat-composer-toolbar">
-              <button class="btn btn-icon composer-utility" id="chat-image-btn" type="button" aria-label="Upload a crop photo" title="Upload Image">▧</button>
+              <button class="btn btn-icon composer-utility" id="chat-image-btn" type="button" aria-label="Upload a crop photo" title="Upload crop photo">📷</button>
               <button class="btn btn-icon voice-btn" id="chat-voice-btn" type="button" aria-label="Record a voice message" aria-pressed="false" title="Record a voice message"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3"></rect><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5M9 21.5h6"></path></svg></button>
               <span class="chat-composer-hint" data-i18n="assistant_voice_hint">Speak and review the words here · edit before sending</span>
-              <button class="btn btn-primary chat-send-btn" id="chat-send-btn" data-i18n="send">Send</button>
+              <button class="btn btn-primary chat-send-btn" id="chat-send-btn" type="button" data-i18n="send">Send</button>
             </div>
           </div>
+        </div>
+
+        <div class="disclaimer assistant-disclaimer" data-i18n="ai_disclaimer">
+          AI advice is generated automatically. Please verify critical information with local agricultural experts.
         </div>
       </main>
     </div>

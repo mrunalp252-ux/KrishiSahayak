@@ -332,21 +332,21 @@
 
   function getCachedAudioBlob(cacheKey) {
     if (!audioBlobCache.has(cacheKey)) return null;
-    const blob = audioBlobCache.get(cacheKey);
+    const entry = audioBlobCache.get(cacheKey);
     audioBlobCache.delete(cacheKey);
-    audioBlobCache.set(cacheKey, blob);
-    return blob;
+    audioBlobCache.set(cacheKey, entry);
+    return entry;
   }
 
-  function setCachedAudioBlob(cacheKey, blob) {
-    if (!blob) return;
+  function setCachedAudioBlob(cacheKey, entry) {
+    if (!entry?.blob) return;
     if (audioBlobCache.has(cacheKey)) audioBlobCache.delete(cacheKey);
     while (audioBlobCache.size >= MAX_AUDIO_CACHE_ENTRIES) {
       const oldest = audioBlobCache.keys().next().value;
       if (!oldest) break;
       audioBlobCache.delete(oldest);
     }
-    audioBlobCache.set(cacheKey, blob);
+    audioBlobCache.set(cacheKey, entry);
   }
 
   function clearInlineNotice(controls) {
@@ -410,6 +410,10 @@
     controls.listen.setAttribute('aria-pressed', state === 'playing' || state === 'paused' ? 'true' : 'false');
     controls.pause.hidden = state === 'paused';
     controls.resume.hidden = state !== 'paused';
+    if (state === 'idle' && controls.listenLabel) {
+      controls.listen.textContent = controls.listenLabel;
+      controls.listen.classList?.remove('is-loading');
+    }
   }
 
   async function availableVoices() {
@@ -425,8 +429,8 @@
 
   async function fetchServerTtsAudio(cleanedText, lang, rate, signal) {
     const cacheKey = `${lang}|${rate}|${cleanedText}`;
-    const cachedBlob = getCachedAudioBlob(cacheKey);
-    if (cachedBlob) return { ok: true, blob: cachedBlob };
+    const cachedEntry = getCachedAudioBlob(cacheKey);
+    if (cachedEntry) return { ok: true, blob: cachedEntry.blob, provider: cachedEntry.provider };
 
     const apiBase = getApiBaseUrl();
     let token = getAuthToken();
@@ -459,12 +463,13 @@
         } catch (_) {}
         return { ok: false, status: response.status, code, message };
       }
+      const provider = response.headers?.get?.('X-TTS-Provider') || 'google-cloud-tts';
       const blob = await response.blob();
       if (!blob || (typeof blob.size === 'number' && blob.size === 0)) {
         return { ok: false, status: 502, code: 'EMPTY_AUDIO', message: 'Empty audio response' };
       }
-      setCachedAudioBlob(cacheKey, blob);
-      return { ok: true, blob };
+      setCachedAudioBlob(cacheKey, { blob, provider });
+      return { ok: true, blob, provider };
     } catch (err) {
       if (err?.name === 'AbortError') {
         return { ok: false, aborted: true, code: 'ABORTED' };
@@ -473,12 +478,15 @@
     }
   }
 
-  async function playServerAudioBlob(blob, lang, controls, generation) {
+  async function playServerAudioBlob(blob, provider, lang, controls, generation) {
     if (generation !== playbackGeneration) return false;
     const objectUrl = window.URL?.createObjectURL ? window.URL.createObjectURL(blob) : '';
     if (!objectUrl) return false;
 
     const audio = new window.Audio(objectUrl);
+    if (provider === 'gemini-tts') {
+      audio.playbackRate = preferences.rate;
+    }
     activePlaybackMode = 'audio';
     activeAudio = audio;
     activeAudioUrl = objectUrl;
@@ -583,14 +591,18 @@
 
     let serverFailure = null;
     if (hasServerTts) {
+      controls.listen.classList?.add('is-loading');
+      controls.listen.textContent = '⏳ ...';
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
       activeFetchController = controller;
       const result = await fetchServerTtsAudio(cleanedText, lang, preferences.rate, controller?.signal);
       if (activeFetchController === controller) activeFetchController = null;
+      controls.listen.classList?.remove('is-loading');
+      if (controls.listenLabel) controls.listen.textContent = controls.listenLabel;
       if (generation !== playbackGeneration || result.aborted) return;
 
       if (result.ok) {
-        const handled = await playServerAudioBlob(result.blob, lang, controls, generation);
+        const handled = await playServerAudioBlob(result.blob, result.provider, lang, controls, generation);
         if (handled) return;
       } else {
         serverFailure = result;
@@ -650,7 +662,7 @@
         listen: translate('listen', lang), pause: translate('pause', lang),
         resume: translate('resume', lang), stop: translate('stop', lang)
       };
-      const controls = { group };
+      const controls = { group, listenLabel: labels.listen };
       controls.listen = addButton(group, labels.listen, 'speech-listen', labels.listen.replace(/^🔊\s*/, ''), () => play(readText(), language, controls));
       controls.pause = addButton(group, labels.pause, 'speech-pause', labels.pause.replace(/^⏸\s*/, ''), () => {
         if (activeControls !== controls || playbackState !== 'playing') return;

@@ -15,10 +15,11 @@
 @media (max-width: 768px) {
   .landing-hero-inner { grid-template-columns: 1fr; gap: 1.5rem; }
   .landing-hero-note { max-width: 560px; }
-  .assistant-page-intro { align-items: flex-start; flex-direction: column; gap: .9rem; }
+  .assistant-page-intro { align-items: flex-start; flex-direction: column; gap: .9rem; padding: .95rem 1rem; }
   .assistant-preferences { justify-items: start; width: 100%; }
   .assistant-speech-settings { justify-content: flex-start; }
   .assistant-chat { height: min(58dvh, 600px) !important; min-height: 340px; }
+  .assistant-chat .chat-bubble { max-width: 92%; }
   .assistant-suggestions { flex-wrap: nowrap; overflow-x: auto; padding-bottom: .35rem; }
   .assistant-suggestions > span { flex: 0 0 auto; }
   .assistant-suggestions button { flex: 0 0 auto; }

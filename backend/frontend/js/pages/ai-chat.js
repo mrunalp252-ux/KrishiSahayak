@@ -29,6 +29,28 @@
             const imageBtn = document.getElementById('chat-image-btn') || document.getElementById('ai-image-btn');
             const fileInput = document.getElementById('chat-image-input') || document.getElementById('ai-file-input');
 
+            const syncLangButtons = activeLang => {
+                document.querySelectorAll('.assistant-lang-btn').forEach(btn => {
+                    const isActive = btn.getAttribute('data-lang') === activeLang;
+                    btn.classList.toggle('active', isActive);
+                    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+                });
+            };
+            syncLangButtons((window.I18n && window.I18n.getCurrentLanguage()) || 'en');
+            window.addEventListener('languageChanged', e => {
+                if (e.detail?.lang) syncLangButtons(e.detail.lang);
+            });
+            document.querySelectorAll('.assistant-lang-btn').forEach(btn => {
+                btn.addEventListener('click', async () => {
+                    const targetLang = btn.getAttribute('data-lang');
+                    if (!targetLang || !window.I18n) return;
+                    await window.I18n.setLanguage(targetLang);
+                    const topSelector = document.querySelector('.language-selector');
+                    if (topSelector) topSelector.value = targetLang;
+                    syncLangButtons(targetLang);
+                });
+            });
+
             document.querySelectorAll('[data-chat-prompt]').forEach(button => {
                 button.addEventListener('click', () => {
                     if (!input) return;
@@ -40,6 +62,10 @@
 
             if (sendBtn && input) {
                 sendBtn.addEventListener('click', () => this.sendMessage());
+                input.addEventListener('input', () => {
+                    input.style.height = 'auto';
+                    input.style.height = `${Math.min(input.scrollHeight, 140)}px`;
+                });
                 input.addEventListener('keydown', (e) => {
                     if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
@@ -144,6 +170,93 @@
             if (banner) banner.style.display = 'none';
         },
 
+        async streamChat(text, lang, onChunk) {
+            const apiBase = window.API?.BASE_URL || `${window.location.origin}/api`;
+            let token = window.API?.getToken?.() || localStorage.getItem('token') || '';
+            const doFetch = authToken => fetch(`${apiBase}/ai/chat/stream`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
+                },
+                body: JSON.stringify({
+                    message: text,
+                    conversationId: this.conversationId,
+                    language: lang
+                })
+            });
+
+            let response = await doFetch(token);
+            if (response.status === 401 && window.API?.refreshAccessToken) {
+                const refreshed = await window.API.refreshAccessToken();
+                if (refreshed) {
+                    token = window.API?.getToken?.() || localStorage.getItem('token') || '';
+                    response = await doFetch(token);
+                }
+            }
+            if (!response.ok || !response.body) {
+                let errMessage = 'Unable to process request';
+                try {
+                    const errJson = await response.json();
+                    if (errJson?.message) errMessage = errJson.message;
+                } catch (_) {}
+                throw new Error(errMessage);
+            }
+
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder('utf-8');
+            let buffer = '';
+            let currentEvent = 'message';
+            let fullReply = '';
+            let doneMeta = null;
+
+            const handleLine = rawLine => {
+                const line = rawLine.trimEnd();
+                if (!line) {
+                    currentEvent = 'message';
+                    return;
+                }
+                if (line.startsWith('event:')) {
+                    currentEvent = line.slice(6).trim();
+                    return;
+                }
+                if (!line.startsWith('data:')) return;
+                const payloadStr = line.slice(5).trim();
+                if (!payloadStr) return;
+                let data;
+                try { data = JSON.parse(payloadStr); } catch (_) { return; }
+
+                if (currentEvent === 'meta' && data.conversationId) {
+                    this.conversationId = data.conversationId;
+                    localStorage.setItem('aiConversationId', this.conversationId);
+                } else if (currentEvent === 'chunk' && data.text) {
+                    fullReply += data.text;
+                    onChunk(fullReply);
+                } else if (currentEvent === 'done') {
+                    doneMeta = data;
+                    if (data.conversationId) {
+                        this.conversationId = data.conversationId;
+                        localStorage.setItem('aiConversationId', this.conversationId);
+                    }
+                    if (data.reply && !fullReply) fullReply = data.reply;
+                } else if (currentEvent === 'error') {
+                    throw new Error(data.message || 'Unable to process request');
+                }
+            };
+
+            while (true) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+                const lines = buffer.split(/\r?\n/);
+                buffer = lines.pop() || '';
+                for (const line of lines) handleLine(line);
+            }
+            if (buffer.trim()) handleLine(buffer);
+
+            return { reply: (doneMeta?.reply || fullReply || '').trim() };
+        },
+
         async sendMessage() {
             if (this.isProcessing) return;
 
@@ -154,47 +267,53 @@
 
             window.SpeechReader?.stop();
             input.value = '';
+            input.style.height = 'auto';
             this.appendMessage('user', text);
 
             const sendBtn = document.getElementById('chat-send-btn') || document.getElementById('ai-send-btn');
             if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = '...'; }
             this.isProcessing = true;
 
-            const loadingBubble = this.appendLoading();
+            const streaming = this.appendStreamingBubble();
+            const lang = (window.I18n && window.I18n.getCurrentLanguage()) || 'en';
 
             try {
-                const lang = (window.I18n && window.I18n.getCurrentLanguage()) || 'en';
-                const res = await window.API.post('/ai/chat', {
-                    message: text,
-                    conversationId: this.conversationId,
-                    language: lang
-                }, { timeout: 45000 });
-
-                if (loadingBubble) loadingBubble.remove();
-
-                const reply = res.reply || res.response || (res.data && (res.data.reply || res.data.response)) || res.message || 'The assistant returned an empty response. Please try again.';
-                if (res.conversationId || (res.data && res.data.conversationId)) {
-                    this.conversationId = res.conversationId || res.data.conversationId;
-                    localStorage.setItem('aiConversationId', this.conversationId);
+                let reply = '';
+                if (typeof fetch === 'function' && typeof ReadableStream !== 'undefined') {
+                    const streamRes = await this.streamChat(text, lang, partial => {
+                        streaming.update(partial);
+                    });
+                    reply = streamRes.reply;
+                } else {
+                    const res = await window.API.post('/ai/chat', {
+                        message: text,
+                        conversationId: this.conversationId,
+                        language: lang
+                    }, { timeout: 45000 });
+                    reply = res.reply || res.response || (res.data && (res.data.reply || res.data.response)) || res.message || '';
+                    if (res.conversationId || (res.data && res.data.conversationId)) {
+                        this.conversationId = res.conversationId || res.data.conversationId;
+                        localStorage.setItem('aiConversationId', this.conversationId);
+                    }
                 }
 
-                this.appendMessage('assistant', reply, { autoRead: true });
+                const finalReply = reply || 'The assistant returned an empty response. Please try again.';
+                streaming.finalize(finalReply, lang, { autoRead: true });
             } catch (err) {
-                if (loadingBubble) loadingBubble.remove();
+                streaming.remove();
                 const rawErr = err.message || 'Unable to process request';
                 const cleanErr = window.Utils && window.Utils.cleanErrorMessage ? window.Utils.cleanErrorMessage(rawErr) : rawErr;
-                this.appendMessage('assistant', `⚠️ ${cleanErr}`);
-                const container = document.getElementById('chat-messages') || document.getElementById('ai-messages');
+                const errorBubble = this.appendMessage('assistant', `⚠️ ${cleanErr}`);
                 const retry = document.createElement('button');
                 retry.type = 'button';
-                retry.className = 'btn btn-sm btn-outline-primary';
-                retry.textContent = 'Retry';
+                retry.className = 'btn btn-sm btn-outline-primary chat-retry-btn';
+                retry.textContent = lang === 'mr' ? 'पुन्हा प्रयत्न करा' : (lang === 'hi' ? 'फिर कोशिश करें' : 'Retry');
                 retry.addEventListener('click', () => { input.value = text; this.sendMessage(); });
-                container?.lastElementChild?.appendChild(retry);
+                errorBubble?.appendChild(retry);
             } finally {
                 this.isProcessing = false;
-                const lang = (window.I18n && window.I18n.getCurrentLanguage()) || 'en';
-                const sendBtnText = lang === 'mr' ? 'पाठवा' : (lang === 'hi' ? 'भेजें' : 'Send');
+                const currentLang = (window.I18n && window.I18n.getCurrentLanguage()) || 'en';
+                const sendBtnText = currentLang === 'mr' ? 'पाठवा' : (currentLang === 'hi' ? 'भेजें' : 'Send');
                 if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = sendBtnText; }
             }
         },
@@ -326,19 +445,114 @@
             }
         },
 
+        escapeHtml(str) {
+            return String(str ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+        },
+
+        formatInlineMarkdown(escapedLine) {
+            return escapedLine
+                .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+                .replace(/`([^`]+)`/g, '<code>$1</code>')
+                .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+                .replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+        },
+
+        renderMarkdown(rawText) {
+            const lines = String(rawText || '').replace(/\r\n?/g, '\n').split('\n');
+            const out = [];
+            let listType = null;
+
+            const closeList = () => {
+                if (listType) { out.push(`</${listType}>`); listType = null; }
+            };
+
+            for (const rawLine of lines) {
+                const trimmed = rawLine.trim();
+                if (!trimmed) {
+                    closeList();
+                    continue;
+                }
+                const escaped = this.escapeHtml(trimmed);
+                if (/^#{1,6}\s+/.test(escaped)) {
+                    closeList();
+                    const headingText = this.formatInlineMarkdown(escaped.replace(/^#{1,6}\s+/, ''));
+                    out.push(`<h4 class="chat-md-heading">${headingText}</h4>`);
+                } else if (/^[-*•]\s+/.test(escaped)) {
+                    if (listType !== 'ul') { closeList(); listType = 'ul'; out.push('<ul class="chat-md-list">'); }
+                    out.push(`<li>${this.formatInlineMarkdown(escaped.replace(/^[-*•]\s+/, ''))}</li>`);
+                } else if (/^(?:\d+|[०-९]+)[.)]\s+/.test(escaped)) {
+                    if (listType !== 'ol') { closeList(); listType = 'ol'; out.push('<ol class="chat-md-list">'); }
+                    out.push(`<li>${this.formatInlineMarkdown(escaped.replace(/^(?:\d+|[०-९]+)[.)]\s+/, ''))}</li>`);
+                } else {
+                    closeList();
+                    out.push(`<p class="chat-md-p">${this.formatInlineMarkdown(escaped)}</p>`);
+                }
+            }
+            closeList();
+            return out.join('');
+        },
+
+        appendStreamingBubble() {
+            const container = document.getElementById('chat-messages') || document.getElementById('ai-messages');
+            const bubble = document.createElement('div');
+            bubble.className = 'chat-bubble assistant is-streaming';
+
+            const meta = document.createElement('div');
+            meta.className = 'chat-bubble-meta';
+            meta.innerHTML = '<span class="chat-avatar">🌱</span><span class="chat-sender">Krishi Sahayak AI</span>';
+
+            const body = document.createElement('div');
+            body.className = 'chat-bubble-body';
+            body.innerHTML = '<div class="typing-dots" aria-label="AI is typing"><span></span><span></span><span></span></div>';
+
+            bubble.append(meta, body);
+            container?.appendChild(bubble);
+            if (container) container.scrollTop = container.scrollHeight;
+
+            return {
+                update: partialText => {
+                    body.innerHTML = this.renderMarkdown(partialText);
+                    if (container) container.scrollTop = container.scrollHeight;
+                },
+                finalize: (finalText, lang, options = {}) => {
+                    bubble.classList.remove('is-streaming');
+                    body.innerHTML = this.renderMarkdown(finalText);
+                    window.SpeechReader?.attach(bubble, finalText, lang, { autoRead: options.autoRead === true });
+                    if (container) container.scrollTop = container.scrollHeight;
+                },
+                remove: () => bubble.remove()
+            };
+        },
+
         appendMessage(sender, text, options = {}) {
             const container = document.getElementById('chat-messages') || document.getElementById('ai-messages');
-            if (!container) return;
+            if (!container) return null;
 
             const bubble = document.createElement('div');
             bubble.className = `chat-bubble ${sender}`;
-            
-            // Format linebreaks cleanly
-            bubble.textContent = text;
-            bubble.style.whiteSpace = 'pre-wrap';
-            if (sender === 'assistant') window.SpeechReader?.attach(bubble, text, undefined, { autoRead: options.autoRead === true });
+
+            if (sender === 'assistant') {
+                const meta = document.createElement('div');
+                meta.className = 'chat-bubble-meta';
+                meta.innerHTML = '<span class="chat-avatar">🌱</span><span class="chat-sender">Krishi Sahayak AI</span>';
+
+                const body = document.createElement('div');
+                body.className = 'chat-bubble-body';
+                body.innerHTML = this.renderMarkdown(text);
+
+                bubble.append(meta, body);
+                window.SpeechReader?.attach(bubble, text, undefined, { autoRead: options.autoRead === true });
+            } else {
+                const body = document.createElement('div');
+                body.className = 'chat-bubble-body';
+                body.textContent = text;
+                body.style.whiteSpace = 'pre-wrap';
+                bubble.append(body);
+            }
+
             container.appendChild(bubble);
             container.scrollTop = container.scrollHeight;
+            return bubble;
         },
 
         appendDiagnosisCard(html) {

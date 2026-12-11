@@ -11,6 +11,7 @@ function makeElement(tagName = 'div', props = {}) {
     dataset: {},
     listeners: {},
     attributes: {},
+    classList: { add() {}, remove() {} },
     disabled: false,
     hidden: false,
     textContent: props.textContent || '',

@@ -175,5 +175,37 @@ describe('AI Assistant Configuration & Endpoints', () => {
       expect(rawBody).not.toContain('sk-');
       expect(rawBody).not.toContain('Bearer');
     });
+
+    it('should stream SSE chunks for /api/ai/chat/stream', async () => {
+      const { PassThrough } = require('stream');
+      const oldKey = process.env.GEMINI_API_KEY;
+      process.env.GEMINI_API_KEY = 'fake-stream-key';
+
+      const postSpy = jest.spyOn(axios, 'post').mockImplementation(async () => {
+        const stream = new PassThrough();
+        stream.write('data: {"candidates":[{"content":{"parts":[{"text":"कापसासाठी "}]}}]}\n\n');
+        stream.write('data: {"candidates":[{"content":{"parts":[{"text":"युरिया वापरा."}]}}]}\n\n');
+        stream.end();
+        return { data: stream };
+      });
+
+      try {
+        const res = await request(app)
+          .post('/api/ai/chat/stream')
+          .set('Authorization', `Bearer ${farmerToken}`)
+          .send({ message: 'कापसासाठी कोणते खत चांगले?', language: 'mr' });
+
+        expect(res.statusCode).toBe(200);
+        expect(res.headers['content-type']).toContain('text/event-stream');
+        expect(res.text).toContain('event: chunk');
+        expect(res.text).toContain('कापसासाठी ');
+        expect(res.text).toContain('युरिया वापरा.');
+        expect(res.text).toContain('event: done');
+      } finally {
+        postSpy.mockRestore();
+        if (oldKey === undefined) delete process.env.GEMINI_API_KEY;
+        else process.env.GEMINI_API_KEY = oldKey;
+      }
+    });
   });
 });

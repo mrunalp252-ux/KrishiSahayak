@@ -15,7 +15,11 @@ CRITICAL AGRICULTURAL SAFETY & CHEMICAL DIRECTIVES:
    - Wearing personal protective equipment (PPE: gloves, mask, eye protection) during mixing and application.
    - Consulting a local Agricultural Extension Officer, KVK (Krishi Vigyan Kendra) scientist, or licensed agronomist before spraying.
 4. When uncertain or when symptoms could indicate multiple distinct plant diseases, state your uncertainty clearly and advise on-site physical leaf/soil testing.
-5. Never estimate a confidence percentage or confidence level; those values are not calibrated for this visual assessment.`;
+5. Never estimate a confidence percentage or confidence level; those values are not calibrated for this visual assessment.
+
+RESPONSE STYLE:
+- Be direct and practical; skip filler greetings and repetitive introductions.
+- Give short, clear answers (3-5 concise points or a short paragraph) for simple questions, and structured step-by-step advice only for complex farming problems.`;
   }
 
   getProvider() {
@@ -136,8 +140,8 @@ CRITICAL AGRICULTURAL SAFETY & CHEMICAL DIRECTIVES:
       system_instruction: { parts: [{ text: this.systemInstruction + languageNote }] },
       contents: formattedMessages,
       generationConfig: {
-      maxOutputTokens: 768,
-        temperature: 0.7
+        maxOutputTokens: 560,
+        temperature: 0.5
       }
     };
 
@@ -184,6 +188,104 @@ CRITICAL AGRICULTURAL SAFETY & CHEMICAL DIRECTIVES:
         this._handleApiError('Gemini', err);
       }
     }
+  }
+
+  async chatStream(messages, options = {}, onChunk = () => {}) {
+    const startedAt = Date.now();
+    if (!this.isConfigured()) {
+      throw new Error('AI service is not configured. Please set AI_API_KEY in environment variables.');
+    }
+
+    const provider = this.getProvider();
+    if (provider !== 'gemini') {
+      const full = await this.chat(messages, options);
+      if (full) onChunk(full);
+      return full;
+    }
+
+    const apiKey = this.getApiKey();
+    const languageNote = this._getLanguageInstruction(options.language);
+    let model = this.getModel();
+    const baseUrl = (process.env.GEMINI_API_URL || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
+    const formattedMessages = messages.slice(-6).map(m => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.content }]
+    }));
+
+    const payload = {
+      system_instruction: { parts: [{ text: this.systemInstruction + languageNote }] },
+      contents: formattedMessages,
+      generationConfig: {
+        maxOutputTokens: 560,
+        temperature: 0.5
+      }
+    };
+
+    const headers = {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey
+    };
+
+    const fallbackModels = [model, 'gemini-3.5-flash']
+      .filter((candidate, index, models) => models.indexOf(candidate) === index);
+
+    let emittedAny = false;
+    let accumulated = '';
+    for (let attempt = 1; attempt <= fallbackModels.length; attempt++) {
+      const endpoint = `${baseUrl}/models/${model}:streamGenerateContent?alt=sse`;
+      try {
+        const response = await axios.post(endpoint, payload, {
+          headers,
+          responseType: 'stream',
+          timeout: Number(process.env.AI_CHAT_TIMEOUT_MS) || 25000,
+          signal: options.signal
+        });
+
+        await new Promise((resolve, reject) => {
+          let buffer = '';
+          const processLine = rawLine => {
+            const line = rawLine.trim();
+            if (!line.startsWith('data:')) return;
+            const jsonStr = line.slice(5).trim();
+            if (!jsonStr || jsonStr === '[DONE]') return;
+            try {
+              const parsed = JSON.parse(jsonStr);
+              const parts = parsed?.candidates?.[0]?.content?.parts || [];
+              const text = parts.filter(p => typeof p.text === 'string' && !p.thought).map(p => p.text).join('');
+              if (text) {
+                emittedAny = true;
+                accumulated += text;
+                onChunk(text);
+              }
+            } catch (_) { /* ignore partial/non-JSON SSE heartbeat */ }
+          };
+
+          response.data.on('data', chunk => {
+            buffer += chunk.toString('utf8');
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() || '';
+            for (const line of lines) processLine(line);
+          });
+          response.data.on('end', () => {
+            if (buffer.trim()) processLine(buffer);
+            resolve();
+          });
+          response.data.on('error', reject);
+        });
+
+        logger.info(`AI provider=gemini operation=chatStream durationMs=${Date.now() - startedAt}`);
+        return accumulated.trim();
+      } catch (err) {
+        if (options.signal?.aborted) throw err;
+        if (!emittedAny && [429, 503].includes(err.response?.status) && attempt < fallbackModels.length) {
+          model = fallbackModels[attempt];
+          logger.warn(`Gemini stream ${fallbackModels[attempt - 1]} returned ${err.response.status}. Retrying with ${model}...`);
+          continue;
+        }
+        this._handleApiError('Gemini', err);
+      }
+    }
+    return accumulated.trim();
   }
 
   async _chatOpenAI(messages, options = {}) {

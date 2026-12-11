@@ -115,6 +115,111 @@ exports.chat = async (req, res) => {
   }
 };
 
+exports.chatStream = async (req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  const { message, conversationId, language } = req.body || {};
+
+  if (!message || !message.trim()) {
+    return res.status(400).json(error('Message is required'));
+  }
+  if (message.trim().length > 2000) {
+    return res.status(400).json(error('Message must not exceed 2000 characters'));
+  }
+
+  const sendSse = (event, data) => {
+    if (res.writableEnded) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const abortController = new AbortController();
+  req.on('close', () => {
+    if (!res.writableEnded) abortController.abort();
+  });
+
+  try {
+    const trimmedMessage = message.trim();
+    const faqAnswer = faqService.findAnswer(trimmedMessage);
+    if (faqAnswer) {
+      sendSse('meta', { conversationId: null, requestId, source: 'faq' });
+      sendSse('chunk', { text: faqAnswer });
+      sendSse('done', {
+        reply: faqAnswer,
+        conversationId: null,
+        requestId,
+        source: 'faq',
+        timings: { firstTokenMs: Date.now() - startedAt, totalMs: Date.now() - startedAt }
+      });
+      return res.end();
+    }
+
+    if (!aiService.isConfigured()) {
+      sendSse('error', { message: 'AI service is not configured. Please set AI_API_KEY in environment variables.' });
+      return res.end();
+    }
+
+    let conversation = null;
+    if (mongoose.connection.readyState === 1) {
+      try {
+        if (conversationId) {
+          conversation = await AIConversation.findOne({ _id: conversationId, user: req.user._id });
+        }
+        if (!conversation) {
+          conversation = new AIConversation({ user: req.user._id, messages: [] });
+        }
+      } catch (dbErr) {
+        logger.warn('Could not load AI conversation from DB:', dbErr.message);
+      }
+    }
+
+    const conversationIdVal = conversation ? conversation._id : null;
+    sendSse('meta', { conversationId: conversationIdVal, requestId });
+
+    const historyMessages = conversation ? conversation.messages.slice(-5) : [];
+    const recentMessages = [...historyMessages, { role: 'user', content: trimmedMessage }];
+    const userLang = language || req.user?.preferredLanguage || 'en';
+
+    let firstTokenMs = null;
+    const responseText = await aiService.chatStream(
+      recentMessages,
+      { language: userLang, signal: abortController.signal },
+      chunk => {
+        if (firstTokenMs === null) firstTokenMs = Date.now() - startedAt;
+        sendSse('chunk', { text: chunk });
+      }
+    );
+
+    if (conversation && responseText) {
+      conversation.messages.push({ role: 'user', content: trimmedMessage });
+      conversation.messages.push({ role: 'assistant', content: responseText });
+      await conversation.save().catch(saveErr => {
+        logger.warn('Could not save AI conversation reply to DB:', saveErr.message);
+      });
+    }
+
+    sendSse('done', {
+      reply: responseText,
+      conversationId: conversationIdVal,
+      requestId,
+      timings: { firstTokenMs: firstTokenMs ?? (Date.now() - startedAt), totalMs: Date.now() - startedAt }
+    });
+    return res.end();
+  } catch (err) {
+    if (abortController.signal.aborted) {
+      return res.end();
+    }
+    logger.error(`AI chat stream failed requestId=${requestId} durationMs=${Date.now() - startedAt}: ${err.message}`);
+    sendSse('error', { message: err.message || 'Unable to process request' });
+    return res.end();
+  }
+};
+
 exports.getConversations = async (req, res) => {
   try {
     const docs = await AIConversation.find({ user: req.user._id }).select('-messages').sort({ updatedAt: -1 });
@@ -188,7 +293,7 @@ exports.getTtsStatus = async (req, res) => {
   return res.json({
     success: true,
     configured: ttsService.isConfigured(),
-    provider: 'google-cloud-tts',
+    provider: ttsService.getAuthMode() === 'gemini_tts' ? 'gemini-tts' : 'google-cloud-tts',
     languages: ['mr-IN', 'hi-IN', 'en-IN']
   });
 };
@@ -214,7 +319,8 @@ exports.synthesizeSpeech = async (req, res) => {
       'Content-Type': result.contentType || 'audio/mpeg',
       'Cache-Control': 'private, max-age=300',
       'X-TTS-Language': result.languageCode,
-      'X-TTS-Voice': result.voiceName
+      'X-TTS-Voice': result.voiceName,
+      'X-TTS-Provider': result.provider || 'google-cloud-tts'
     });
     return res.status(200).send(result.audioBuffer);
   } catch (err) {

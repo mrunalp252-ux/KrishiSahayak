@@ -8,10 +8,12 @@ const { cleanTextForSpeech, detectDevanagariLanguage, splitUtf8Chunks } = requir
 
 const TTS_BASE_URL = 'https://texttospeech.googleapis.com/v1';
 const OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const GEMINI_BASE_URL = (process.env.GEMINI_API_URL || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
+const GEMINI_TTS_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'];
 const VOICE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const AUDIO_CACHE_TTL_MS = 15 * 60 * 1000;
 const MAX_AUDIO_CACHE_ENTRIES = 30;
-const MAX_AUDIO_CACHE_BYTES = 5 * 1024 * 1024;
+const MAX_AUDIO_CACHE_BYTES = 8 * 1024 * 1024;
 const MAX_SPEECH_CHARS = 12000;
 
 const LANGUAGE_MAP = {
@@ -47,6 +49,35 @@ const DEFAULT_VOICE_CANDIDATES = {
 
 const PREFERRED_CHIRP_NAMES = ['achernar', 'aoede', 'kore', 'leda', 'zephyr', 'charon', 'fenrir'];
 
+function pcmToWav(pcmBuffer, sampleRate = 24000, channels = 1, bitDepth = 16) {
+  const byteRate = (sampleRate * channels * bitDepth) / 8;
+  const blockAlign = (channels * bitDepth) / 8;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcmBuffer.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitDepth, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(pcmBuffer.length, 40);
+  return Buffer.concat([header, pcmBuffer]);
+}
+
+function concatWavBuffers(wavBuffers) {
+  if (wavBuffers.length === 1) return wavBuffers[0];
+  const pcmParts = wavBuffers.map(buf => (buf.length > 44 && buf.slice(0, 4).toString() === 'RIFF' ? buf.slice(44) : buf));
+  const sampleRate = wavBuffers[0].length >= 28 ? wavBuffers[0].readUInt32LE(24) : 24000;
+  const channels = wavBuffers[0].length >= 24 ? wavBuffers[0].readUInt16LE(22) : 1;
+  const bitDepth = wavBuffers[0].length >= 36 ? wavBuffers[0].readUInt16LE(34) : 16;
+  return pcmToWav(Buffer.concat(pcmParts), sampleRate, channels, bitDepth);
+}
+
 class GoogleCloudTTSService {
   constructor() {
     this.tokenCache = null;
@@ -80,6 +111,12 @@ class GoogleCloudTTSService {
     return null;
   }
 
+  _getGeminiApiKey() {
+    const provider = (process.env.AI_PROVIDER || 'gemini').toLowerCase().trim();
+    const key = (process.env.GEMINI_API_KEY || (provider === 'gemini' ? process.env.AI_API_KEY : '') || '').trim();
+    return key;
+  }
+
   _getCredentialConfig() {
     const inlineJson = process.env.GOOGLE_TTS_CREDENTIALS_JSON || process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON || '';
     if (inlineJson.trim()) {
@@ -103,6 +140,11 @@ class GoogleCloudTTSService {
       return { type: 'api_key', apiKey };
     }
 
+    const geminiKey = this._getGeminiApiKey();
+    if (geminiKey) {
+      return { type: 'gemini_tts', apiKey: geminiKey };
+    }
+
     return null;
   }
 
@@ -117,8 +159,15 @@ class GoogleCloudTTSService {
 
   _sanitizeError(msg) {
     let out = String(msg || 'Text-to-Speech request failed');
-    const apiKey = (process.env.GOOGLE_CLOUD_TTS_API_KEY || process.env.GOOGLE_TTS_API_KEY || '').trim();
-    if (apiKey) out = out.split(apiKey).join('[REDACTED_KEY]');
+    for (const secret of [
+      process.env.GOOGLE_CLOUD_TTS_API_KEY,
+      process.env.GOOGLE_TTS_API_KEY,
+      process.env.GEMINI_API_KEY,
+      process.env.AI_API_KEY
+    ]) {
+      const trimmed = (secret || '').trim();
+      if (trimmed) out = out.split(trimmed).join('[REDACTED_KEY]');
+    }
     out = out.replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED_TOKEN]');
     return out;
   }
@@ -291,7 +340,6 @@ class GoogleCloudTTSService {
       }
     }
 
-    // Final attempt letting Google Cloud pick its default voice for the exact languageCode.
     if (lastVoiceError) {
       const res = await axios.post(`${TTS_BASE_URL}/text:synthesize`, {
         input: { text: chunkText },
@@ -312,10 +360,65 @@ class GoogleCloudTTSService {
     throw new Error('No supported Google Cloud TTS voice succeeded.');
   }
 
+  async _synthesizeWithGeminiChunk(chunkText, languageCode, apiKey) {
+    const models = (process.env.GEMINI_TTS_MODEL || '').trim()
+      ? [process.env.GEMINI_TTS_MODEL.trim(), ...GEMINI_TTS_MODELS]
+      : GEMINI_TTS_MODELS;
+    const uniqueModels = [...new Set(models)];
+
+    const langPromptPrefix = languageCode === 'mr-IN'
+      ? 'Read the following text aloud naturally and clearly in Marathi (mr-IN), without adding any extra words:\n'
+      : languageCode === 'hi-IN'
+        ? 'Read the following text aloud naturally and clearly in Hindi (hi-IN), without adding any extra words:\n'
+        : 'Read the following text aloud naturally and clearly in Indian English (en-IN), without adding any extra words:\n';
+
+    let lastErr = null;
+    for (const model of uniqueModels) {
+      const endpoint = `${GEMINI_BASE_URL}/models/${model}:generateContent`;
+      try {
+        const res = await axios.post(endpoint, {
+          contents: [{ parts: [{ text: `${langPromptPrefix}${chunkText}` }] }],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: 'Kore' }
+              }
+            }
+          }
+        }, {
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+          timeout: 25000
+        });
+
+        const parts = res.data?.candidates?.[0]?.content?.parts || [];
+        const audioPart = parts.find(p => p?.inlineData?.data);
+        if (!audioPart) throw new Error('Gemini TTS returned empty audio content.');
+        const rawBytes = Buffer.from(audioPart.inlineData.data, 'base64');
+        const mime = String(audioPart.inlineData.mimeType || '').toLowerCase();
+
+        if (mime.includes('wav')) {
+          return { buffer: rawBytes, voiceName: `${model}:Kore` };
+        }
+        const rateMatch = mime.match(/rate=(\d+)/);
+        const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+        return { buffer: pcmToWav(rawBytes, sampleRate), voiceName: `${model}:Kore` };
+      } catch (err) {
+        const status = err.response?.status;
+        if ([400, 404, 429, 503].includes(status)) {
+          lastErr = err;
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastErr || new Error('Gemini TTS synthesis failed.');
+  }
+
   async synthesize({ text, language, rate = 1 }) {
     const credConfig = this._getCredentialConfig();
     if (!credConfig) {
-      const err = new Error('Google Cloud Text-to-Speech credentials are not configured.');
+      const err = new Error('Text-to-Speech credentials are not configured.');
       err.code = 'TTS_NOT_CONFIGURED';
       err.status = 503;
       throw err;
@@ -333,20 +436,44 @@ class GoogleCloudTTSService {
     const numericRate = Number(rate);
     const speakingRate = Number.isFinite(numericRate) ? Math.min(2.0, Math.max(0.5, numericRate)) : 1.0;
 
-    const cacheKey = crypto.createHash('sha256').update(`${languageCode}|${speakingRate}|${cleanedText}`).digest('hex');
+    const providerTag = credConfig.type === 'gemini_tts' ? 'gemini-tts' : 'google-cloud-tts';
+    const cacheRate = providerTag === 'gemini-tts' ? 1 : speakingRate;
+    const cacheKey = crypto.createHash('sha256').update(`${providerTag}|${languageCode}|${cacheRate}|${cleanedText}`).digest('hex');
     const cached = this._getCachedAudio(cacheKey);
     if (cached) {
       return {
         audioBuffer: cached.audioBuffer,
-        contentType: 'audio/mpeg',
+        contentType: cached.contentType,
         languageCode: cached.languageCode,
         voiceName: cached.voiceName,
+        provider: cached.provider,
         cleanedText,
         cached: true
       };
     }
 
     try {
+      if (credConfig.type === 'gemini_tts') {
+        const chunks = splitUtf8Chunks(cleanedText, 1800);
+        const wavBuffers = [];
+        let selectedVoiceName = 'gemini-tts:Kore';
+        for (const chunk of chunks) {
+          const result = await this._synthesizeWithGeminiChunk(chunk, languageCode, credConfig.apiKey);
+          wavBuffers.push(result.buffer);
+          selectedVoiceName = result.voiceName;
+        }
+        const audioBuffer = concatWavBuffers(wavBuffers);
+        const payload = {
+          audioBuffer,
+          contentType: 'audio/wav',
+          languageCode,
+          voiceName: selectedVoiceName,
+          provider: 'gemini-tts'
+        };
+        this._setCachedAudio(cacheKey, payload);
+        return { ...payload, cleanedText, cached: false };
+      }
+
       const headers = await this._getAuthHeaders(credConfig);
       const voiceCandidates = await this._getOrderedVoiceCandidates(languageCode, headers);
       const chunks = splitUtf8Chunks(cleanedText, 3800);
@@ -365,7 +492,8 @@ class GoogleCloudTTSService {
         audioBuffer,
         contentType: 'audio/mpeg',
         languageCode,
-        voiceName: selectedVoiceName
+        voiceName: selectedVoiceName,
+        provider: 'google-cloud-tts'
       };
       this._setCachedAudio(cacheKey, payload);
       return { ...payload, cleanedText, cached: false };
@@ -373,9 +501,9 @@ class GoogleCloudTTSService {
       const status = err.response?.status;
       const upstreamMessage = err.response?.data?.error?.message || err.message;
       const safeMsg = this._sanitizeError(upstreamMessage);
-      logger.error(`Google Cloud TTS error status=${status || 'unknown'}: ${safeMsg}`);
+      logger.error(`TTS error provider=${providerTag} status=${status || 'unknown'}: ${safeMsg}`);
       const outErr = new Error(status === 401 || status === 403
-        ? 'Google Cloud Text-to-Speech authentication failed.'
+        ? 'Text-to-Speech authentication failed.'
         : status === 429
           ? 'Text-to-Speech quota temporarily exceeded. Please try again shortly.'
           : 'Unable to generate speech audio right now.');
@@ -389,3 +517,4 @@ module.exports = new GoogleCloudTTSService();
 module.exports.GoogleCloudTTSService = GoogleCloudTTSService;
 module.exports.LANGUAGE_MAP = LANGUAGE_MAP;
 module.exports.DEFAULT_VOICE_CANDIDATES = DEFAULT_VOICE_CANDIDATES;
+module.exports.pcmToWav = pcmToWav;

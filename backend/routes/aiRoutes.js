@@ -6,6 +6,7 @@ const { aiLimiter } = require('../middleware/rateLimiter');
 const controller = require('../controllers/aiController');
 
 router.post('/chat', auth, aiLimiter, controller.chat);
+router.post('/chat/stream', auth, aiLimiter, controller.chatStream);
 router.post('/transcribe', auth, aiLimiter, controller.transcribeAudio);
 router.get('/tts/status', auth, controller.getTtsStatus);
 router.post('/tts', auth, aiLimiter, controller.synthesizeSpeech);
