@@ -2,9 +2,12 @@
 
 const fs = require('fs');
 const crypto = require('crypto');
+const https = require('https');
 const axios = require('axios');
 const logger = require('../utils/logger');
 const { cleanTextForSpeech, detectDevanagariLanguage, splitUtf8Chunks } = require('../utils/speechTextCleaner');
+
+const keepAliveAgent = new https.Agent({ keepAlive: true, maxSockets: 10 });
 
 const TTS_BASE_URL = 'https://texttospeech.googleapis.com/v1';
 const OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -360,6 +363,52 @@ class GoogleCloudTTSService {
     throw new Error('No supported Google Cloud TTS voice succeeded.');
   }
 
+  async _collectStreamedGeminiAudio(streamData) {
+    return new Promise((resolve, reject) => {
+      let buffer = '';
+      const audioParts = [];
+      let detectedMime = '';
+
+      const processLine = rawLine => {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) return;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr || jsonStr === '[DONE]') return;
+        try {
+          const parsed = JSON.parse(jsonStr);
+          const parts = parsed?.candidates?.[0]?.content?.parts || [];
+          for (const p of parts) {
+            if (p?.inlineData?.data) {
+              if (!detectedMime && p.inlineData.mimeType) detectedMime = String(p.inlineData.mimeType).toLowerCase();
+              audioParts.push(Buffer.from(p.inlineData.data, 'base64'));
+            }
+          }
+        } catch (_) { /* ignore partial heartbeat */ }
+      };
+
+      streamData.on('data', chunk => {
+        buffer += chunk.toString('utf8');
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() || '';
+        for (const line of lines) processLine(line);
+      });
+      streamData.on('end', () => {
+        if (buffer.trim()) processLine(buffer);
+        resolve({ audioParts, detectedMime });
+      });
+      streamData.on('error', reject);
+    });
+  }
+
+  _normalizeGeminiAudioBuffer(rawBytes, mime) {
+    if (mime.includes('wav')) {
+      return rawBytes;
+    }
+    const rateMatch = mime.match(/rate=(\d+)/);
+    const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+    return pcmToWav(rawBytes, sampleRate);
+  }
+
   async _synthesizeWithGeminiChunk(chunkText, languageCode, apiKey) {
     const models = (process.env.GEMINI_TTS_MODEL || '').trim()
       ? [process.env.GEMINI_TTS_MODEL.trim(), ...GEMINI_TTS_MODELS]
@@ -372,37 +421,44 @@ class GoogleCloudTTSService {
         ? 'Read the following text aloud naturally and clearly in Hindi (hi-IN), without adding any extra words:\n'
         : 'Read the following text aloud naturally and clearly in Indian English (en-IN), without adding any extra words:\n';
 
+    const payload = {
+      contents: [{ parts: [{ text: `${langPromptPrefix}${chunkText}` }] }],
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: 'Kore' }
+          }
+        }
+      }
+    };
+
     let lastErr = null;
     for (const model of uniqueModels) {
-      const endpoint = `${GEMINI_BASE_URL}/models/${model}:generateContent`;
+      const streamEndpoint = `${GEMINI_BASE_URL}/models/${model}:streamGenerateContent?alt=sse`;
       try {
-        const res = await axios.post(endpoint, {
-          contents: [{ parts: [{ text: `${langPromptPrefix}${chunkText}` }] }],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: 'Kore' }
-              }
-            }
-          }
-        }, {
+        const res = await axios.post(streamEndpoint, payload, {
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+          responseType: 'stream',
+          httpsAgent: keepAliveAgent,
           timeout: 25000
         });
+
+        if (res?.data && typeof res.data.on === 'function') {
+          const { audioParts, detectedMime } = await this._collectStreamedGeminiAudio(res.data);
+          if (!audioParts.length) throw new Error('Gemini TTS stream returned empty audio content.');
+          if (detectedMime.includes('wav')) {
+            return { buffer: concatWavBuffers(audioParts), voiceName: `${model}:Kore` };
+          }
+          return { buffer: this._normalizeGeminiAudioBuffer(Buffer.concat(audioParts), detectedMime), voiceName: `${model}:Kore` };
+        }
 
         const parts = res.data?.candidates?.[0]?.content?.parts || [];
         const audioPart = parts.find(p => p?.inlineData?.data);
         if (!audioPart) throw new Error('Gemini TTS returned empty audio content.');
         const rawBytes = Buffer.from(audioPart.inlineData.data, 'base64');
         const mime = String(audioPart.inlineData.mimeType || '').toLowerCase();
-
-        if (mime.includes('wav')) {
-          return { buffer: rawBytes, voiceName: `${model}:Kore` };
-        }
-        const rateMatch = mime.match(/rate=(\d+)/);
-        const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
-        return { buffer: pcmToWav(rawBytes, sampleRate), voiceName: `${model}:Kore` };
+        return { buffer: this._normalizeGeminiAudioBuffer(rawBytes, mime), voiceName: `${model}:Kore` };
       } catch (err) {
         const status = err.response?.status;
         if ([400, 404, 429, 503].includes(status)) {

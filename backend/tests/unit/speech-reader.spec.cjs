@@ -396,3 +396,70 @@ test('falls back to matching browser voice on 503 for Hindi/English, but never u
   assert.equal(spoken[0].lang, 'hi-IN');
   assert.equal(spoken[0].voice.lang, 'hi-IN');
 });
+
+test('queues multi-sentence server audio, prefetches next chunk, and starts preflight during streaming', async () => {
+  const fetchCalls = [];
+  const audioInstances = [];
+
+  class FakeAudio {
+    constructor(src) {
+      this.src = src;
+      this.paused = true;
+      this.playbackRate = 1;
+      audioInstances.push(this);
+    }
+    async play() { this.paused = false; }
+    pause() { this.paused = true; }
+  }
+
+  const { settings } = loadSpeechReader({
+    voices: [],
+    API: { BASE_URL: 'https://example.test/api', getToken: () => 'jwt-token' },
+    Audio: FakeAudio,
+    URL: { createObjectURL: blob => `blob:${blob.id}`, revokeObjectURL() {} },
+    fetch: async (url, init) => {
+      const body = JSON.parse(init.body);
+      const id = fetchCalls.length + 1;
+      fetchCalls.push(body);
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: name => (name === 'X-TTS-Provider' ? 'gemini-tts' : null) },
+        async blob() { return { id, size: 512, type: 'audio/wav' }; }
+      };
+    }
+  });
+
+  window.SpeechReader.configure();
+  settings['speech-rate'].value = '1.2';
+  settings['speech-rate'].listeners.change();
+  settings['speech-auto-read'].checked = true;
+  settings['speech-auto-read'].listeners.change();
+
+  // Simulate streaming text arrival: first sentence completes before the rest of the answer
+  const session = window.SpeechReader.createStreamSession('mr');
+  assert.ok(session, 'stream session created when auto-read is enabled');
+  session.pushText('कापसासाठी नत्र आणि पालाश आवश्यक आहे. ');
+  assert.equal(fetchCalls.length, 1, 'starts fetching chunk 1 immediately on first sentence');
+
+  const fullText = 'कापसासाठी नत्र आणि पालाश आवश्यक आहे. पेरणीच्या वेळी संतुलित बेसल डोस द्यावा आणि पाण्याचा निचरा योग्य ठेवावा. पिक वाढीच्या अवस्थेत युरियाचा हप्ता विभागून द्यावा आणि नियमित पाहणी करावी.';
+  const bubble = makeElement();
+  window.SpeechReader.attach(bubble, fullText, 'mr', {
+    autoRead: true,
+    preflight: session.getPreflight()
+  });
+
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(audioInstances.length, 1, 'first chunk starts playing immediately');
+  assert.equal(audioInstances[0].playbackRate, 1.2, 'respects speaking speed for gemini-tts');
+  assert.equal(fetchCalls.length, 2, 'prefetched second chunk in background without re-fetching chunk 1');
+
+  audioInstances[0].onended();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(audioInstances.length, 2, 'second chunk plays immediately after first ends');
+
+  bubble.children[0].children[3].click();
+  assert.equal(audioInstances[1].paused, true, 'stop halts active audio');
+});

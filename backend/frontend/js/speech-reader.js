@@ -10,7 +10,7 @@
   let activeUtterance = null;
   let activeAudio = null;
   let activeAudioUrl = null;
-  let activeFetchController = null;
+  const activeFetchControllers = new Set();
   let activeControls = null;
   let activePlaybackMode = null; // 'audio' | 'browser' | null
   let playbackGeneration = 0;
@@ -313,6 +313,31 @@
     return chunks;
   }
 
+  function splitSpeechQueueChunks(text) {
+    if (!text) return [];
+    if (text.length <= 160) return [text];
+
+    const sentences = text
+      .split(/\n+|(?<=[.!?।])\s+/)
+      .map(s => s.trim())
+      .filter(Boolean);
+
+    if (sentences.length <= 1) return splitTextIntoChunks(text, 420);
+
+    // Keep the first chunk short (first sentence) so audio starts quickly,
+    // then group remaining sentences into medium chunks prefetched in the background.
+    const first = sentences[0].length <= 180 ? sentences[0] : splitTextIntoChunks(sentences[0], 140)[0];
+    const restText = sentences[0].length <= 180
+      ? sentences.slice(1).join(' ')
+      : `${sentences[0].slice(first.length).trim()} ${sentences.slice(1).join(' ')}`.trim();
+
+    const chunks = [first];
+    if (restText) {
+      chunks.push(...splitTextIntoChunks(restText, 420));
+    }
+    return chunks.filter(Boolean);
+  }
+
   function getApiBaseUrl() {
     if (window.API?.BASE_URL) return window.API.BASE_URL;
     if (window.location?.origin && window.location.origin !== 'null' && String(window.location.protocol || '').startsWith('http')) {
@@ -373,10 +398,10 @@
   }
 
   function releaseAudioElement() {
-    if (activeFetchController) {
-      try { activeFetchController.abort(); } catch (_) {}
-      activeFetchController = null;
+    for (const controller of activeFetchControllers) {
+      try { controller.abort(); } catch (_) {}
     }
+    activeFetchControllers.clear();
     if (activeAudio) {
       const audio = activeAudio;
       activeAudio = null;
@@ -478,10 +503,23 @@
     }
   }
 
-  async function playServerAudioBlob(blob, provider, lang, controls, generation) {
+  function startTrackedFetch(chunkText, lang, rate) {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    if (controller) activeFetchControllers.add(controller);
+    return fetchServerTtsAudio(chunkText, lang, rate, controller?.signal).finally(() => {
+      if (controller) activeFetchControllers.delete(controller);
+    });
+  }
+
+  async function playAudioBlobElement(blob, provider, lang, controls, generation, onEnded) {
     if (generation !== playbackGeneration) return false;
     const objectUrl = window.URL?.createObjectURL ? window.URL.createObjectURL(blob) : '';
     if (!objectUrl) return false;
+
+    if (activeAudioUrl) {
+      try { window.URL?.revokeObjectURL?.(activeAudioUrl); } catch (_) {}
+      activeAudioUrl = null;
+    }
 
     const audio = new window.Audio(objectUrl);
     if (provider === 'gemini-tts') {
@@ -493,7 +531,8 @@
 
     audio.onended = () => {
       if (generation !== playbackGeneration || activeAudio !== audio) return;
-      stopSpeech();
+      if (typeof onEnded === 'function') onEnded();
+      else stopSpeech();
     };
     audio.onerror = () => {
       if (generation !== playbackGeneration || activeAudio !== audio) return;
@@ -511,6 +550,54 @@
       showNotice(translate(noticeKey, lang), err?.name === 'NotAllowedError' ? 'info' : 'warning', controls);
       return true;
     }
+  }
+
+  async function playServerAudioQueue(chunks, lang, controls, generation, firstChunkPromise = null) {
+    if (!chunks.length || generation !== playbackGeneration) return { ok: false };
+
+    const chunkPromises = new Array(chunks.length);
+    chunkPromises[0] = firstChunkPromise || startTrackedFetch(chunks[0], lang, preferences.rate);
+
+    const ensurePrefetch = idx => {
+      if (idx < chunks.length && !chunkPromises[idx] && generation === playbackGeneration) {
+        chunkPromises[idx] = startTrackedFetch(chunks[idx], lang, preferences.rate);
+      }
+    };
+
+    const firstResult = await chunkPromises[0];
+    if (generation !== playbackGeneration || firstResult.aborted) return { ok: true, aborted: true };
+    if (!firstResult.ok) return { ok: false, failure: firstResult };
+
+    controls.listen.classList?.remove('is-loading');
+    if (controls.listenLabel) controls.listen.textContent = controls.listenLabel;
+
+    // Immediately start prefetching the second chunk while the first plays.
+    ensurePrefetch(1);
+
+    const playIndex = async idx => {
+      if (generation !== playbackGeneration) return;
+      if (idx >= chunks.length) {
+        if (activeControls === controls) stopSpeech();
+        return;
+      }
+
+      ensurePrefetch(idx);
+      const result = await chunkPromises[idx];
+      if (generation !== playbackGeneration || result.aborted) return;
+      if (!result.ok) {
+        stopSpeech();
+        showNotice(translate('failed', lang), 'warning', controls);
+        return;
+      }
+
+      ensurePrefetch(idx + 1);
+      await playAudioBlobElement(result.blob, result.provider, lang, controls, generation, () => {
+        playIndex(idx + 1);
+      });
+    };
+
+    await playIndex(0);
+    return { ok: true };
   }
 
   async function playBrowserSpeech(cleanedText, lang, controls, generation, serverFailure) {
@@ -569,7 +656,7 @@
     speakChunk(0);
   }
 
-  async function play(text, explicitLang, controls) {
+  async function play(text, explicitLang, controls, preflight = null) {
     const cleanedText = cleanTextForSpeech(text).slice(0, MAX_SPEECH_CHARS);
     const lang = resolveSpeechLanguage(explicitLang, cleanedText);
     const hasBrowserTts = Boolean(window.speechSynthesis && window.SpeechSynthesisUtterance);
@@ -580,7 +667,8 @@
       return;
     }
 
-    stopSpeech();
+    const keepPreflight = preflight && preflight.generation === playbackGeneration;
+    if (!keepPreflight) stopSpeech();
     if (!cleanedText) return;
 
     clearInlineNotice(controls);
@@ -593,23 +681,61 @@
     if (hasServerTts) {
       controls.listen.classList?.add('is-loading');
       controls.listen.textContent = '⏳ ...';
-      const controller = typeof AbortController === 'function' ? new AbortController() : null;
-      activeFetchController = controller;
-      const result = await fetchServerTtsAudio(cleanedText, lang, preferences.rate, controller?.signal);
-      if (activeFetchController === controller) activeFetchController = null;
+      let chunks = splitSpeechQueueChunks(cleanedText);
+      let firstChunkPromise = null;
+      if (keepPreflight && preflight.firstChunk && preflight.firstPromise) {
+        const remaining = cleanedText.startsWith(preflight.firstChunk)
+          ? cleanedText.slice(preflight.firstChunk.length).trim()
+          : '';
+        if (cleanedText.startsWith(preflight.firstChunk)) {
+          chunks = remaining ? [preflight.firstChunk, ...splitTextIntoChunks(remaining, 420)] : [preflight.firstChunk];
+          firstChunkPromise = preflight.firstPromise;
+        }
+      }
+
+      const queueResult = await playServerAudioQueue(chunks, lang, controls, generation, firstChunkPromise);
       controls.listen.classList?.remove('is-loading');
       if (controls.listenLabel) controls.listen.textContent = controls.listenLabel;
-      if (generation !== playbackGeneration || result.aborted) return;
-
-      if (result.ok) {
-        const handled = await playServerAudioBlob(result.blob, result.provider, lang, controls, generation);
-        if (handled) return;
-      } else {
-        serverFailure = result;
-      }
+      if (generation !== playbackGeneration || queueResult.aborted) return;
+      if (queueResult.ok) return;
+      serverFailure = queueResult.failure;
     }
 
     await playBrowserSpeech(cleanedText, lang, controls, generation, serverFailure);
+  }
+
+  function createStreamSession(language) {
+    if (!preferences.autoRead || !canUseServerTts()) return null;
+    stopSpeech();
+    const generation = playbackGeneration;
+    let firstChunk = null;
+    let firstPromise = null;
+
+    return {
+      pushText(partialRawText) {
+        if (firstPromise || generation !== playbackGeneration) return;
+        const cleaned = cleanTextForSpeech(partialRawText).slice(0, MAX_SPEECH_CHARS);
+        if (!cleaned) return;
+        const sentenceBreak = cleaned.search(/[.!?।]\s|\n/);
+        const endsSentenceWithSpace = /[.!?।]\s+$/.test(String(partialRawText || ''));
+        if (sentenceBreak > 18) {
+          firstChunk = cleaned.slice(0, sentenceBreak + 1).trim();
+        } else if (endsSentenceWithSpace && cleaned.length > 18) {
+          firstChunk = cleaned;
+        } else if (cleaned.length >= 130) {
+          const spaceIdx = cleaned.lastIndexOf(' ', 130);
+          if (spaceIdx > 40) firstChunk = cleaned.slice(0, spaceIdx).trim();
+        }
+        if (firstChunk) {
+          const lang = resolveSpeechLanguage(language, firstChunk);
+          firstPromise = startTrackedFetch(firstChunk, lang, preferences.rate);
+        }
+      },
+      getPreflight() {
+        if (!firstChunk || !firstPromise || generation !== playbackGeneration) return null;
+        return { generation, firstChunk, firstPromise };
+      }
+    };
   }
 
   function addButton(group, text, className, label, onClick) {
@@ -650,6 +776,8 @@
     extractElementText,
     selectVoiceForLanguage,
     resolveSpeechLanguage,
+    splitSpeechQueueChunks,
+    createStreamSession,
     attach(container, getText, language, options = {}) {
       if (!container || container.querySelector('.speech-controls')) return;
       const lang = language || window.I18n?.getCurrentLanguage?.() || 'en';
@@ -696,7 +824,7 @@
         updateControls(controls, 'idle');
       }
       container.prepend(group);
-      if (options.autoRead && preferences.autoRead && supported) play(readText(), language, controls);
+      if (options.autoRead && preferences.autoRead && supported) play(readText(), language, controls, options.preflight || null);
     }
   };
 

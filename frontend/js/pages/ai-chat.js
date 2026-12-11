@@ -276,12 +276,14 @@
 
             const streaming = this.appendStreamingBubble();
             const lang = (window.I18n && window.I18n.getCurrentLanguage()) || 'en';
+            const speechStream = window.SpeechReader?.createStreamSession?.(lang) || null;
 
             try {
                 let reply = '';
                 if (typeof fetch === 'function' && typeof ReadableStream !== 'undefined') {
                     const streamRes = await this.streamChat(text, lang, partial => {
                         streaming.update(partial);
+                        speechStream?.pushText(partial);
                     });
                     reply = streamRes.reply;
                 } else {
@@ -298,7 +300,7 @@
                 }
 
                 const finalReply = reply || 'The assistant returned an empty response. Please try again.';
-                streaming.finalize(finalReply, lang, { autoRead: true });
+                streaming.finalize(finalReply, lang, { autoRead: true, preflight: speechStream?.getPreflight?.() || null });
             } catch (err) {
                 streaming.remove();
                 const rawErr = err.message || 'Unable to process request';
@@ -517,7 +519,10 @@
                 finalize: (finalText, lang, options = {}) => {
                     bubble.classList.remove('is-streaming');
                     body.innerHTML = this.renderMarkdown(finalText);
-                    window.SpeechReader?.attach(bubble, finalText, lang, { autoRead: options.autoRead === true });
+                    window.SpeechReader?.attach(bubble, finalText, lang, {
+                        autoRead: options.autoRead === true,
+                        preflight: options.preflight || null
+                    });
                     if (container) container.scrollTop = container.scrollHeight;
                 },
                 remove: () => bubble.remove()

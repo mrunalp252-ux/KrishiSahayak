@@ -90,6 +90,12 @@ describe('AI Assistant Configuration & Endpoints', () => {
       expect(aiService._getLanguageInstruction('mr')).toContain('Marathi');
     });
 
+    it('should identify Krishi Sahayak and Mrunal Patil as creator and owner in system instructions', () => {
+      expect(aiService.systemInstruction).toContain('Krishi Sahayak');
+      expect(aiService.systemInstruction).toContain('Mrunal Patil');
+      expect(aiService.systemInstruction).toContain('I was created and developed by Mrunal Patil for Krishi Sahayak.');
+    });
+
     it('should sanitize and redact API key from error strings', () => {
       const fakeKey = 'TestApiKeySecret999888';
       process.env.AI_API_KEY = fakeKey;
