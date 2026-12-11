@@ -39,5 +39,13 @@ services:
         value: kindwise
       - key: KINDWISE_API_KEY
         sync: false
+      - key: GOOGLE_TTS_CREDENTIALS_JSON
+        sync: false
+      - key: GOOGLE_CLOUD_TTS_API_KEY
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
       - key: FRONTEND_URL
         sync: false

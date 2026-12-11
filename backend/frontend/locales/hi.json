@@ -263,6 +263,8 @@
   "assistant_voice_hint": "बोलते समय शब्द यहाँ दिखेंगे · भेजने से पहले जाँचें और सुधारें",
   "assistant_auto_read": "नए जवाब अपने आप बोलकर सुनें",
   "assistant_speech_speed": "बोलने की गति",
+  "continue_with_google": "Google से जारी रखें",
+  "or_divider": "या",
   "feat_weather": "स्थानीय मौसम पूर्वानुमान",
   "feat_weather_desc": "कृषि सलाह के साथ सटीक 7 दिवसीय मौसम पूर्वानुमान",
   "feat_market": "वास्तविक समय मंडी भाव",

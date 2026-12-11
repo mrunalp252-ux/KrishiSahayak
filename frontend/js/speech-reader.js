@@ -5,12 +5,19 @@
   const LOCALES = { en: 'en-IN', mr: 'mr-IN', hi: 'hi-IN' };
   const MAX_SPEECH_CHARS = 12000;
   const CHUNK_TARGET_CHARS = 220;
+  const MAX_AUDIO_CACHE_ENTRIES = 12;
+
   let activeUtterance = null;
+  let activeAudio = null;
+  let activeAudioUrl = null;
+  let activeFetchController = null;
   let activeControls = null;
+  let activePlaybackMode = null; // 'audio' | 'browser' | null
   let playbackGeneration = 0;
   let playbackState = 'idle';
   let preferences = readPreferences();
   let globalListenersBound = false;
+  const audioBlobCache = new Map();
 
   function readPreferences() {
     try {
@@ -36,8 +43,18 @@
       },
       voiceMissing: {
         en: 'No matching English voice was found on this device. Please read the written answer.',
-        mr: 'या डिव्हाइसवर मराठी आवाज (mr-IN) उपलब्ध नाही. चुकीच्या उच्चाराऐवजी कृपया लिखित उत्तर वाचा किंवा डिव्हाइस सेटिंग्जमध्ये मराठी आवाज सुरू करा.',
-        hi: 'इस डिवाइस पर हिंदी आवाज़ (hi-IN) उपलब्ध नहीं है। गलत उच्चारण के बजाय कृपया लिखित उत्तर पढ़ें या डिवाइस सेटिंग्स में हिंदी आवाज़ चालू करें।'
+        mr: 'या डिव्हाइसवर मराठी आवाज (mr-IN) उपलब्ध नाही. चुकीच्या उच्चाराऐवजी कृपया लिखित उत्तर वाचा.',
+        hi: 'इस डिवाइस पर हिंदी आवाज़ (hi-IN) उपलब्ध नहीं है। गलत उच्चारण के बजाय कृपया लिखित उत्तर पढ़ें।'
+      },
+      serverUnavailable: {
+        en: 'Cloud voice playback is not configured yet and no local voice was found on this device. Please read the written answer.',
+        mr: 'सर्व्हरवरील मराठी आवाज सेवा अद्याप सुरू केलेली नाही आणि या डिव्हाइसवर मराठी आवाज उपलब्ध नाही. कृपया लिखित उत्तर वाचा.',
+        hi: 'सर्वर की हिंदी आवाज़ सेवा अभी कॉन्फ़िगर नहीं है और इस डिवाइस पर हिंदी आवाज़ उपलब्ध नहीं है। कृपया लिखित उत्तर पढ़ें।'
+      },
+      autoplayBlocked: {
+        en: 'Tap Listen to hear this answer.',
+        mr: 'हे उत्तर ऐकण्यासाठी "ऐका" बटण दाबा.',
+        hi: 'यह उत्तर सुनने के लिए "सुनें" बटन दबाएँ।'
       },
       failed: {
         en: 'Could not play speech on this device. Please use the written answer.',
@@ -73,7 +90,6 @@
     let text = String(rawInput || '').replace(/\r\n?/g, '\n');
     if (!text.trim()) return '';
 
-    // Strip embedded non-speech HTML blocks first, then preserve structural breaks and link labels.
     text = text
       .replace(/<(script|style|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
       .replace(/<a\b[^>]*>([\s\S]*?)<\/a>/gi, '$1')
@@ -83,14 +99,12 @@
       .replace(/<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^>]*)?>/g, ' ');
     text = decodeHtmlEntities(text);
 
-    // Strip code fences and inline backticks without speaking syntax tokens.
     text = text
       .replace(/```[a-zA-Z0-9_-]*[ \t]*\n?/g, '\n')
       .replace(/```/g, '')
       .replace(/`([^`\n]+)`/g, '$1')
       .replace(/`/g, '');
 
-    // Keep meaningful link/image labels and drop raw URLs.
     text = text
       .replace(/!\[([^\]]*)\]\(((?:[^()\s]+|\([^()\s]*\))+)(?:\s+"[^"]*")?\)/g, '$1')
       .replace(/\[([^\]]+)\]\(((?:[^()\s]+|\([^()\s]*\))+)(?:\s+"[^"]*")?\)/g, '$1')
@@ -98,7 +112,6 @@
       .replace(/<((?:https?:\/\/|ftp:\/\/)[^>]+)>/gi, '$1')
       .replace(/\b(?:https?:\/\/|ftp:\/\/|www\.)[^\s<>()]+/gi, cleanBareUrl);
 
-    // Strip emojis and decorative symbols so TTS does not read symbol names aloud.
     text = text
       .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}\u{200D}]/gu, ' ')
       .replace(/[•▪▫◦‣⁃→←↑↓↔⇒✓✔✕✖✗★☆♦◆■□▲△▼▽]/g, ' ');
@@ -300,6 +313,42 @@
     return chunks;
   }
 
+  function getApiBaseUrl() {
+    if (window.API?.BASE_URL) return window.API.BASE_URL;
+    if (window.location?.origin && window.location.origin !== 'null' && String(window.location.protocol || '').startsWith('http')) {
+      return `${window.location.origin}/api`;
+    }
+    return '';
+  }
+
+  function getAuthToken() {
+    if (window.API?.getToken) return window.API.getToken() || '';
+    try { return localStorage.getItem('token') || ''; } catch (_) { return ''; }
+  }
+
+  function canUseServerTts() {
+    return Boolean(typeof fetch === 'function' && typeof window.Audio === 'function' && getApiBaseUrl() && getAuthToken());
+  }
+
+  function getCachedAudioBlob(cacheKey) {
+    if (!audioBlobCache.has(cacheKey)) return null;
+    const blob = audioBlobCache.get(cacheKey);
+    audioBlobCache.delete(cacheKey);
+    audioBlobCache.set(cacheKey, blob);
+    return blob;
+  }
+
+  function setCachedAudioBlob(cacheKey, blob) {
+    if (!blob) return;
+    if (audioBlobCache.has(cacheKey)) audioBlobCache.delete(cacheKey);
+    while (audioBlobCache.size >= MAX_AUDIO_CACHE_ENTRIES) {
+      const oldest = audioBlobCache.keys().next().value;
+      if (!oldest) break;
+      audioBlobCache.delete(oldest);
+    }
+    audioBlobCache.set(cacheKey, blob);
+  }
+
   function clearInlineNotice(controls) {
     if (controls?.notice) {
       controls.notice.textContent = '';
@@ -323,12 +372,33 @@
     }
   }
 
+  function releaseAudioElement() {
+    if (activeFetchController) {
+      try { activeFetchController.abort(); } catch (_) {}
+      activeFetchController = null;
+    }
+    if (activeAudio) {
+      const audio = activeAudio;
+      activeAudio = null;
+      audio.onended = null;
+      audio.onerror = null;
+      try { audio.pause?.(); } catch (_) {}
+      try { audio.currentTime = 0; } catch (_) {}
+    }
+    if (activeAudioUrl) {
+      try { window.URL?.revokeObjectURL?.(activeAudioUrl); } catch (_) {}
+      activeAudioUrl = null;
+    }
+  }
+
   function stopSpeech() {
     playbackGeneration++;
     playbackState = 'idle';
+    activePlaybackMode = null;
     const previous = activeControls;
     activeControls = null;
     activeUtterance = null;
+    releaseAudioElement();
     if (previous) updateControls(previous, 'idle');
     if (window.speechSynthesis) window.speechSynthesis.cancel();
   }
@@ -345,6 +415,7 @@
   async function availableVoices() {
     let voices = window.speechSynthesis?.getVoices?.() || [];
     if (voices.length) return voices;
+    if (!window.speechSynthesis) return [];
     await new Promise(resolve => {
       const timer = setTimeout(resolve, 1200);
       window.speechSynthesis.addEventListener?.('voiceschanged', () => { clearTimeout(timer); resolve(); }, { once: true });
@@ -352,21 +423,95 @@
     return window.speechSynthesis?.getVoices?.() || [];
   }
 
-  async function play(text, explicitLang, controls) {
-    const cleanedText = cleanTextForSpeech(text).slice(0, MAX_SPEECH_CHARS);
-    const lang = resolveSpeechLanguage(explicitLang, cleanedText);
+  async function fetchServerTtsAudio(cleanedText, lang, rate, signal) {
+    const cacheKey = `${lang}|${rate}|${cleanedText}`;
+    const cachedBlob = getCachedAudioBlob(cacheKey);
+    if (cachedBlob) return { ok: true, blob: cachedBlob };
+
+    const apiBase = getApiBaseUrl();
+    let token = getAuthToken();
+    const requestOnce = authToken => fetch(`${apiBase}/ai/tts`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${authToken}`
+      },
+      body: JSON.stringify({ text: cleanedText, language: lang, rate }),
+      signal
+    });
+
+    try {
+      let response = await requestOnce(token);
+      if (response.status === 401 && window.API?.refreshAccessToken) {
+        const refreshed = await window.API.refreshAccessToken();
+        if (refreshed) {
+          token = getAuthToken();
+          response = await requestOnce(token);
+        }
+      }
+      if (!response.ok) {
+        let code = response.status === 503 ? 'TTS_NOT_CONFIGURED' : 'TTS_ERROR';
+        let message = '';
+        try {
+          const payload = await response.json();
+          if (payload?.code) code = payload.code;
+          if (payload?.message) message = payload.message;
+        } catch (_) {}
+        return { ok: false, status: response.status, code, message };
+      }
+      const blob = await response.blob();
+      if (!blob || (typeof blob.size === 'number' && blob.size === 0)) {
+        return { ok: false, status: 502, code: 'EMPTY_AUDIO', message: 'Empty audio response' };
+      }
+      setCachedAudioBlob(cacheKey, blob);
+      return { ok: true, blob };
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        return { ok: false, aborted: true, code: 'ABORTED' };
+      }
+      return { ok: false, status: 0, code: 'NETWORK_ERROR', message: err?.message || 'Network error' };
+    }
+  }
+
+  async function playServerAudioBlob(blob, lang, controls, generation) {
+    if (generation !== playbackGeneration) return false;
+    const objectUrl = window.URL?.createObjectURL ? window.URL.createObjectURL(blob) : '';
+    if (!objectUrl) return false;
+
+    const audio = new window.Audio(objectUrl);
+    activePlaybackMode = 'audio';
+    activeAudio = audio;
+    activeAudioUrl = objectUrl;
+
+    audio.onended = () => {
+      if (generation !== playbackGeneration || activeAudio !== audio) return;
+      stopSpeech();
+    };
+    audio.onerror = () => {
+      if (generation !== playbackGeneration || activeAudio !== audio) return;
+      stopSpeech();
+      showNotice(translate('failed', lang), 'warning', controls);
+    };
+
+    try {
+      await audio.play();
+      return true;
+    } catch (err) {
+      if (generation !== playbackGeneration) return true;
+      stopSpeech();
+      const noticeKey = err?.name === 'NotAllowedError' ? 'autoplayBlocked' : 'failed';
+      showNotice(translate(noticeKey, lang), err?.name === 'NotAllowedError' ? 'info' : 'warning', controls);
+      return true;
+    }
+  }
+
+  async function playBrowserSpeech(cleanedText, lang, controls, generation, serverFailure) {
     if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) {
-      showNotice(translate('unavailable', lang), 'warning', controls);
+      stopSpeech();
+      const msgKey = serverFailure?.code === 'TTS_NOT_CONFIGURED' ? 'serverUnavailable' : 'unavailable';
+      showNotice(translate(msgKey, lang), 'warning', controls);
       return;
     }
-    stopSpeech();
-    if (!cleanedText) return;
-
-    clearInlineNotice(controls);
-    const generation = playbackGeneration;
-    activeControls = controls;
-    playbackState = 'playing';
-    updateControls(controls, 'playing');
 
     const voices = await availableVoices();
     if (generation !== playbackGeneration) return;
@@ -374,10 +519,14 @@
     const selection = selectVoiceForLanguage(voices, lang);
     if (!selection.voice) {
       stopSpeech();
-      showNotice(translate('voiceMissing', lang), 'warning', controls);
+      const msgKey = serverFailure?.code === 'TTS_NOT_CONFIGURED'
+        ? 'serverUnavailable'
+        : (serverFailure ? 'failed' : 'voiceMissing');
+      showNotice(translate(msgKey, lang), 'warning', controls);
       return;
     }
 
+    activePlaybackMode = 'browser';
     const chunks = splitTextIntoChunks(cleanedText, CHUNK_TARGET_CHARS);
     const targetLocale = LOCALES[lang] || LOCALES.en;
 
@@ -410,6 +559,45 @@
     };
 
     speakChunk(0);
+  }
+
+  async function play(text, explicitLang, controls) {
+    const cleanedText = cleanTextForSpeech(text).slice(0, MAX_SPEECH_CHARS);
+    const lang = resolveSpeechLanguage(explicitLang, cleanedText);
+    const hasBrowserTts = Boolean(window.speechSynthesis && window.SpeechSynthesisUtterance);
+    const hasServerTts = canUseServerTts();
+
+    if (!hasServerTts && !hasBrowserTts) {
+      showNotice(translate('unavailable', lang), 'warning', controls);
+      return;
+    }
+
+    stopSpeech();
+    if (!cleanedText) return;
+
+    clearInlineNotice(controls);
+    const generation = playbackGeneration;
+    activeControls = controls;
+    playbackState = 'playing';
+    updateControls(controls, 'playing');
+
+    let serverFailure = null;
+    if (hasServerTts) {
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      activeFetchController = controller;
+      const result = await fetchServerTtsAudio(cleanedText, lang, preferences.rate, controller?.signal);
+      if (activeFetchController === controller) activeFetchController = null;
+      if (generation !== playbackGeneration || result.aborted) return;
+
+      if (result.ok) {
+        const handled = await playServerAudioBlob(result.blob, lang, controls, generation);
+        if (handled) return;
+      } else {
+        serverFailure = result;
+      }
+    }
+
+    await playBrowserSpeech(cleanedText, lang, controls, generation, serverFailure);
   }
 
   function addButton(group, text, className, label, onClick) {
@@ -466,25 +654,37 @@
       controls.listen = addButton(group, labels.listen, 'speech-listen', labels.listen.replace(/^🔊\s*/, ''), () => play(readText(), language, controls));
       controls.pause = addButton(group, labels.pause, 'speech-pause', labels.pause.replace(/^⏸\s*/, ''), () => {
         if (activeControls !== controls || playbackState !== 'playing') return;
-        window.speechSynthesis?.pause?.();
+        if (activePlaybackMode === 'audio' && activeAudio) activeAudio.pause?.();
+        else window.speechSynthesis?.pause?.();
         playbackState = 'paused';
         updateControls(controls, 'paused');
       });
       controls.resume = addButton(group, labels.resume, 'speech-resume', labels.resume.replace(/^[▶▶]\s*/, ''), () => {
         if (activeControls !== controls || playbackState !== 'paused') return;
-        window.speechSynthesis?.resume?.();
+        if (activePlaybackMode === 'audio' && activeAudio) {
+          Promise.resolve(activeAudio.play?.()).catch(() => {
+            if (activeControls === controls) {
+              stopSpeech();
+              showNotice(translate('failed', resolveSpeechLanguage(language, readText())), 'warning', controls);
+            }
+          });
+        } else {
+          window.speechSynthesis?.resume?.();
+        }
         playbackState = 'playing';
         updateControls(controls, 'playing');
       });
       controls.stop = addButton(group, labels.stop, 'speech-stop', labels.stop.replace(/^⏹\s*/, ''), stopSpeech);
-      if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) {
+
+      const supported = Boolean((typeof fetch === 'function' && typeof window.Audio === 'function') || (window.speechSynthesis && window.SpeechSynthesisUtterance));
+      if (!supported) {
         controls.listen.disabled = controls.pause.disabled = controls.resume.disabled = controls.stop.disabled = true;
         controls.listen.title = translate('unavailable', lang);
       } else {
         updateControls(controls, 'idle');
       }
       container.prepend(group);
-      if (options.autoRead && preferences.autoRead && window.speechSynthesis) play(readText(), language, controls);
+      if (options.autoRead && preferences.autoRead && supported) play(readText(), language, controls);
     }
   };
 

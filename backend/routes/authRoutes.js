@@ -27,5 +27,9 @@ router.post('/refresh', controller.refreshToken);
 router.post('/logout', optionalAuth, controller.logout);
 router.post('/forgot-password', authLimiter, ...forgotPasswordValidation, validate, controller.forgotPassword);
 router.post('/reset-password', ...resetPasswordValidation, validate, controller.resetPassword);
+router.get('/google/status', controller.googleStatus);
+router.get('/google', authLimiter, controller.googleStart);
+router.get('/google/callback', controller.googleCallback);
+router.post('/google/exchange', authLimiter, controller.googleExchange);
 
 module.exports = router;

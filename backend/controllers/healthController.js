@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 const appConfig = require('../config/app');
 const database = require('../config/database');
 const aiService = require('../services/aiService');
+const ttsService = require('../services/ttsService');
 
 exports.check = async (req, res) => {
   const dbStatus = database.getSafeDbStatus ? database.getSafeDbStatus() : { state: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected' };
@@ -26,6 +27,10 @@ exports.check = async (req, res) => {
         provider: 'open-meteo',
         keyless: true,
         configured: true
+      },
+      tts: {
+        provider: 'google-cloud-tts',
+        configured: ttsService.isConfigured()
       }
     },
     version: appConfig ? appConfig.appVersion : '1.0.0',

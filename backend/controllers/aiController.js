@@ -3,6 +3,7 @@ const logger = require('../utils/logger');
 const mongoose = require('mongoose');
 const aiService = require('../services/aiService');
 const imageAnalysisService = require('../services/imageAnalysisService');
+const ttsService = require('../services/ttsService');
 const AIConversation = require('../models/AIConversation');
 const { randomUUID } = require('crypto');
 const faqService = require('../services/faqService');
@@ -180,5 +181,48 @@ exports.analyzeImage = async (req, res) => {
         logger.warn(`Could not remove uploaded image requestId=${requestId}: ${cleanupErr.message}`);
       }
     }
+  }
+};
+
+exports.getTtsStatus = async (req, res) => {
+  return res.json({
+    success: true,
+    configured: ttsService.isConfigured(),
+    provider: 'google-cloud-tts',
+    languages: ['mr-IN', 'hi-IN', 'en-IN']
+  });
+};
+
+exports.synthesizeSpeech = async (req, res) => {
+  try {
+    const { text, language, rate } = req.body || {};
+    if (typeof text !== 'string' || !text.trim()) {
+      return res.status(400).json(error('Text is required for speech synthesis.'));
+    }
+    if (text.length > 12000) {
+      return res.status(400).json(error('Text must not exceed 12000 characters.'));
+    }
+    if (language !== undefined && language !== null && language !== '') {
+      const normalized = String(language).trim().toLowerCase();
+      if (!['en', 'mr', 'hi', 'en-in', 'mr-in', 'hi-in'].includes(normalized)) {
+        return res.status(400).json(error('Unsupported speech language. Supported: mr, hi, en.'));
+      }
+    }
+
+    const result = await ttsService.synthesize({ text, language, rate });
+    res.set({
+      'Content-Type': result.contentType || 'audio/mpeg',
+      'Cache-Control': 'private, max-age=300',
+      'X-TTS-Language': result.languageCode,
+      'X-TTS-Voice': result.voiceName
+    });
+    return res.status(200).send(result.audioBuffer);
+  } catch (err) {
+    const status = err.status || 500;
+    return res.status(status).json({
+      success: false,
+      code: err.code || (status === 503 ? 'TTS_NOT_CONFIGURED' : 'TTS_ERROR'),
+      message: err.message
+    });
   }
 };

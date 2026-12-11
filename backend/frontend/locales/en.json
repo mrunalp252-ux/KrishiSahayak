@@ -263,6 +263,8 @@
   "assistant_voice_hint": "Speak and review the words here · edit before sending",
   "assistant_auto_read": "Read new answers aloud automatically",
   "assistant_speech_speed": "Speaking speed",
+  "continue_with_google": "Continue with Google",
+  "or_divider": "or",
   "feat_weather": "Hyperlocal Weather",
   "feat_weather_desc": "Accurate 7-day forecast with agricultural advisories",
   "feat_market": "Real-time Mandi Prices",

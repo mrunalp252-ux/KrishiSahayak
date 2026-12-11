@@ -1,6 +1,19 @@
 // js/auth.js
 
 window.Auth = {
+    redirectAfterLogin(user) {
+        const role = user && user.role;
+        setTimeout(() => {
+            if (role === 'admin') {
+                window.location.href = '/pages/admin-dashboard.html';
+            } else if (role === 'expert') {
+                window.location.href = '/pages/expert-dashboard.html';
+            } else {
+                window.location.href = '/pages/dashboard.html';
+            }
+        }, 800);
+    },
+
     async login(email, password) {
         try {
             const result = await window.API.post('/auth/login', { email, password });
@@ -8,21 +21,50 @@ window.Auth = {
             window.API.setTokens(data.accessToken, data.refreshToken);
             this.setUser(data.user);
             if (window.Utils) window.Utils.showToast(window.I18n ? window.I18n.translate('login_success') : 'Login Successful', 'success');
-            
-            // Redirect based on role
-            const role = data.user.role;
-            setTimeout(() => {
-                if (role === 'admin') {
-                    window.location.href = '/pages/admin-dashboard.html';
-                } else if (role === 'expert') {
-                    window.location.href = '/pages/expert-dashboard.html';
-                } else {
-                    window.location.href = '/pages/dashboard.html';
-                }
-            }, 800);
+            this.redirectAfterLogin(data.user);
             return data;
         } catch (error) {
             throw error;
+        }
+    },
+
+    async completeGoogleSignIn(code) {
+        const result = await window.API.post('/auth/google/exchange', { code });
+        const data = result.data || result;
+        window.API.setTokens(data.accessToken, data.refreshToken);
+        this.setUser(data.user);
+        const msg = data.isNewUser
+            ? (window.I18n ? window.I18n.translate('register_success') : 'Registration Successful')
+            : (window.I18n ? window.I18n.translate('login_success') : 'Login Successful');
+        if (window.Utils) window.Utils.showToast(msg, 'success');
+        this.redirectAfterLogin(data.user);
+        return data;
+    },
+
+    handleGoogleCallbackParams() {
+        const hash = window.location.hash || '';
+        const hashMatch = hash.match(/oauth_code=([^&]+)/);
+        if (hashMatch) {
+            const code = decodeURIComponent(hashMatch[1]);
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            this.completeGoogleSignIn(code).catch(() => {});
+            return;
+        }
+
+        const params = new URLSearchParams(window.location.search);
+        const authError = params.get('auth_error');
+        if (authError) {
+            params.delete('auth_error');
+            const cleanSearch = params.toString();
+            window.history.replaceState(null, '', window.location.pathname + (cleanSearch ? `?${cleanSearch}` : ''));
+            const messages = {
+                google_cancelled: 'Google sign-in was cancelled.',
+                google_not_configured: 'Google Sign-In is not configured on the server yet.',
+                account_disabled: 'This account has been deactivated.',
+                service_unavailable: 'Authentication service is temporarily unavailable.',
+                google_failed: 'Google sign-in failed. Please try again.'
+            };
+            if (window.Utils) window.Utils.showToast(messages[authError] || messages.google_failed, 'warning', 5000);
         }
     },
 
@@ -99,6 +141,27 @@ window.Auth = {
     },
     
     init() {
+        this.handleGoogleCallbackParams();
+
+        document.querySelectorAll('.google-auth-btn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const origin = btn.getAttribute('data-google-origin') === 'register' ? 'register' : 'login';
+                const lang = (window.I18n && window.I18n.getCurrentLanguage()) || localStorage.getItem('language') || 'en';
+                btn.disabled = true;
+                try {
+                    const status = await window.API.get('/auth/google/status');
+                    if (!status.configured) {
+                        if (window.Utils) window.Utils.showToast('Google Sign-In is not configured on the server yet.', 'warning', 5000);
+                        btn.disabled = false;
+                        return;
+                    }
+                    window.location.href = `${window.API.BASE_URL}/auth/google?origin=${encodeURIComponent(origin)}&language=${encodeURIComponent(lang)}`;
+                } catch (_) {
+                    btn.disabled = false;
+                }
+            });
+        });
+
         // Login form handler
         const loginForm = document.getElementById('login-form');
         if (loginForm) {

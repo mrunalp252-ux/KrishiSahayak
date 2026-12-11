@@ -28,6 +28,11 @@ class AuthService {
       err.statusCode = 401;
       throw err;
     }
+    if (!user.password) {
+      const err = new Error('This account uses Google Sign-In. Please click Continue with Google.');
+      err.statusCode = 401;
+      throw err;
+    }
     const isMatch = await user.comparePassword(password);
     if (!isMatch) {
       const err = new Error('Invalid credentials');
@@ -47,6 +52,53 @@ class AuthService {
     delete userObj.password;
     delete userObj.refreshTokens;
     return { user: userObj, accessToken, refreshToken };
+  }
+
+  async loginWithGoogle({ googleId, email, name, picture, language = 'en' }) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!googleId || !cleanEmail) {
+      const err = new Error('Google account email and ID are required');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    let user = await User.findOne({ $or: [{ googleId }, { email: cleanEmail }] });
+    let isNewUser = false;
+
+    if (user) {
+      if (!user.isActive) {
+        const err = new Error('Account is deactivated');
+        err.statusCode = 403;
+        throw err;
+      }
+      if (!user.googleId) user.googleId = googleId;
+      if (!user.profileImage && picture) user.profileImage = picture;
+      if (!user.name && name) user.name = String(name).trim();
+    } else {
+      isNewUser = true;
+      user = new User({
+        name: (name && String(name).trim()) || cleanEmail.split('@')[0],
+        email: cleanEmail,
+        googleId,
+        authProvider: 'google',
+        profileImage: picture || undefined,
+        language: ['en', 'mr', 'hi'].includes(language) ? language : 'en',
+        role: 'farmer',
+        isActive: true
+      });
+    }
+
+    const accessToken = this.generateAccessToken(user);
+    const refreshToken = this.generateRefreshToken(user);
+
+    user.cleanExpiredTokens();
+    user.addRefreshToken(refreshToken, new Date(Date.now() + 7 * 24 * 60 * 60 * 1000));
+    await user.save();
+
+    const userObj = user.toObject();
+    delete userObj.password;
+    delete userObj.refreshTokens;
+    return { user: userObj, accessToken, refreshToken, isNewUser };
   }
 
   async refreshToken(token) {

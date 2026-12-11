@@ -61,11 +61,17 @@ function loadSpeechReader(options = {}) {
     SpeechSynthesisUtterance: options.synthesisDisabled ? undefined : class {
       constructor(text) { this.text = text; }
     },
+    Audio: options.Audio,
+    URL: options.URL,
+    API: options.API,
+    location: options.location,
     I18n: options.uiLang ? { getCurrentLanguage: () => options.uiLang } : undefined,
     Utils: { showToast(message, type) { toasts.push({ message, type }); } },
     addEventListener(name, handler) { (windowListeners[name] ||= []).push(handler); },
     dispatchEvent(event) { (windowListeners[event.type] || []).forEach(fn => fn(event)); }
   };
+  if (options.fetch) global.fetch = options.fetch;
+  else delete global.fetch;
   global.document = {
     createElement: tag => makeElement(tag),
     getElementById: id => settings[id] || null,
@@ -295,4 +301,97 @@ test('chunks long text cleanly and aborts remaining chunks on stop', async () =>
   controls[3].click();
   spoken[1].onend();
   assert.equal(spoken.length, 2, 'does not speak further chunks after stop');
+});
+
+test('uses server Cloud TTS for Marathi/Hindi/English and supports pause, resume and stop without device mr-IN voice', async () => {
+  const fetchCalls = [];
+  const audioInstances = [];
+  const revokedUrls = [];
+
+  class FakeAudio {
+    constructor(src) {
+      this.src = src;
+      this.paused = true;
+      this.currentTime = 0;
+      audioInstances.push(this);
+    }
+    async play() { this.paused = false; this.playCount = (this.playCount || 0) + 1; }
+    pause() { this.paused = true; }
+  }
+
+  const { spoken } = loadSpeechReader({
+    voices: [{ lang: 'en-GB', name: 'Microsoft George - English (United Kingdom)', default: true }],
+    API: { BASE_URL: 'https://example.test/api', getToken: () => 'jwt-token' },
+    Audio: FakeAudio,
+    URL: {
+      createObjectURL: blob => `blob:${blob.size}`,
+      revokeObjectURL: url => revokedUrls.push(url)
+    },
+    fetch: async (url, init) => {
+      fetchCalls.push({ url, body: JSON.parse(init.body), auth: init.headers.Authorization });
+      return {
+        ok: true,
+        status: 200,
+        async blob() { return { size: 1024, type: 'audio/mpeg' }; }
+      };
+    }
+  });
+
+  const mrContainer = makeElement();
+  window.SpeechReader.attach(mrContainer, '## कापूस सल्ला\n1. **पाणी द्या** [माहिती](https://example.com)', 'mr');
+  const controls = mrContainer.children[0].children;
+  controls[0].click();
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(spoken.length, 0, 'does not use browser en-GB fallback');
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0].url, 'https://example.test/api/ai/tts');
+  assert.equal(fetchCalls[0].auth, 'Bearer jwt-token');
+  assert.equal(fetchCalls[0].body.language, 'mr');
+  assert.ok(!fetchCalls[0].body.text.includes('#'));
+  assert.ok(!fetchCalls[0].body.text.includes('https://'));
+
+  const audio = audioInstances[0];
+  assert.equal(audio.paused, false);
+  controls[1].click();
+  assert.equal(audio.paused, true, 'pause pauses server audio');
+  controls[2].click();
+  assert.equal(audio.paused, false, 'resume plays server audio');
+  controls[3].click();
+  assert.equal(audio.paused, true, 'stop halts server audio');
+  assert.equal(revokedUrls.length, 1);
+});
+
+test('falls back to matching browser voice on 503 for Hindi/English, but never uses en-GB for Marathi', async () => {
+  const { spoken, toasts } = loadSpeechReader({
+    voices: [
+      { lang: 'en-GB', name: 'Microsoft George', default: true },
+      { lang: 'hi-IN', name: 'Google हिन्दी' }
+    ],
+    API: { BASE_URL: 'https://example.test/api', getToken: () => 'jwt-token' },
+    Audio: class { async play() {} pause() {} },
+    URL: { createObjectURL: () => 'blob:1', revokeObjectURL() {} },
+    fetch: async () => ({
+      ok: false,
+      status: 503,
+      async json() { return { code: 'TTS_NOT_CONFIGURED', message: 'Not configured' }; }
+    })
+  });
+
+  // Marathi has no mr-IN local voice and server returned 503 -> must NOT play en-GB or hi-IN
+  const mrContainer = makeElement();
+  window.SpeechReader.attach(mrContainer, 'कापसाची काळजी घ्या.', 'mr');
+  mrContainer.children[0].children[0].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(spoken.length, 0);
+  assert.equal(toasts.length, 1);
+
+  // Hindi HAS hi-IN local voice -> falls back cleanly to browser hi-IN
+  const hiContainer = makeElement();
+  window.SpeechReader.attach(hiContainer, 'गेहूँ की सिंचाई करें।', 'hi');
+  hiContainer.children[0].children[0].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(spoken.length, 1);
+  assert.equal(spoken[0].lang, 'hi-IN');
+  assert.equal(spoken[0].voice.lang, 'hi-IN');
 });

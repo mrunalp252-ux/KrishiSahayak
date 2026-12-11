@@ -266,6 +266,11 @@ textarea.form-control { resize: vertical; min-height: 100px; }
 .speech-control { min-height: 40px; padding-inline: .65rem; font-weight: 600; }
 .speech-control:disabled { opacity: .48; cursor: not-allowed; }
 .speech-notice { flex-basis: 100%; margin-top: .25rem; padding: .45rem .65rem; border: 1px solid #f5d08a; border-radius: 6px; background: #fffbeb; color: #92400e; font-size: .82rem; line-height: 1.4; }
+.auth-divider { display: flex; align-items: center; gap: .75rem; margin: .25rem 0 .85rem; color: var(--text-secondary); font-size: .85rem; }
+.auth-divider::before, .auth-divider::after { content: ''; flex: 1; height: 1px; background: var(--border-color); }
+.btn-google { display: inline-flex; align-items: center; justify-content: center; gap: .6rem; background: var(--surface); color: var(--text-primary); border: 1px solid var(--border-color); font-weight: 500; }
+.btn-google:hover { background: var(--bg-color); border-color: #9ca3af; }
+.btn-google .google-icon { width: 18px; height: 18px; flex-shrink: 0; }
 .chat-composer-hint { color: var(--text-muted, #647067); font-size: .78rem; line-height: 1.35; }
 .assistant-preferences { display: grid; justify-items: end; gap: .7rem; }
 .assistant-speech-settings { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: .65rem 1rem; font-size: .85rem; }

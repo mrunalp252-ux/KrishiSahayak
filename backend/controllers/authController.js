@@ -1,6 +1,7 @@
 const logger = require('../utils/logger');
 const mongoose = require('mongoose');
 const authService = require('../services/authService');
+const googleAuthService = require('../services/googleAuthService');
 const auditService = require('../services/auditService');
 const emailService = require('../services/emailService');
 
@@ -195,5 +196,108 @@ exports.resetPassword = async (req, res) => {
   } catch (err) {
     const statusCode = err.statusCode || 400;
     return res.status(statusCode).json({ success: false, message: err.message });
+  }
+};
+
+exports.googleStatus = async (req, res) => {
+  return res.json({
+    success: true,
+    configured: googleAuthService.isConfigured()
+  });
+};
+
+exports.googleStart = async (req, res) => {
+  const originPage = req.query.origin === 'register' ? 'register' : 'login';
+  const language = ['en', 'mr', 'hi'].includes(req.query.language) ? req.query.language : 'en';
+  try {
+    if (!googleAuthService.isConfigured()) {
+      return res.redirect(`/pages/${originPage}.html?auth_error=google_not_configured`);
+    }
+    const authUrl = googleAuthService.buildAuthorizationUrl(req, { originPage, language });
+    return res.redirect(authUrl);
+  } catch (err) {
+    logger.error('Google OAuth start error:', err);
+    return res.redirect(`/pages/${originPage}.html?auth_error=google_failed`);
+  }
+};
+
+exports.googleCallback = async (req, res) => {
+  let originPage = 'login';
+  try {
+    if (req.query.error) {
+      return res.redirect(`/pages/${originPage}.html?auth_error=google_cancelled`);
+    }
+    if (mongoose.connection.readyState !== 1) {
+      return res.redirect(`/pages/${originPage}.html?auth_error=service_unavailable`);
+    }
+
+    const stateData = googleAuthService.verifyStateToken(req.query.state);
+    originPage = stateData.originPage;
+
+    if (!req.query.code || typeof req.query.code !== 'string') {
+      return res.redirect(`/pages/${originPage}.html?auth_error=google_failed`);
+    }
+
+    const profile = await googleAuthService.exchangeCodeForProfile(req.query.code, req);
+    const result = await authService.loginWithGoogle({
+      ...profile,
+      language: stateData.language
+    });
+
+    await auditService.log({
+      user: result.user._id,
+      userName: result.user.name,
+      action: 'login',
+      resource: 'Auth',
+      details: result.isNewUser ? 'New user registered via Google' : 'User logged in via Google',
+      ip: req.ip,
+      userAgent: req.get('User-Agent')
+    }).catch(() => {});
+
+    if (result.isNewUser) {
+      emailService.sendWelcome(result.user.email, result.user.name).catch(err => {
+        logger.error('Failed to send welcome email:', err);
+      });
+    }
+
+    const exchangeCode = googleAuthService.createExchangeCode({
+      accessToken: result.accessToken,
+      refreshToken: result.refreshToken,
+      user: result.user,
+      isNewUser: result.isNewUser
+    });
+
+    return res.redirect(`/pages/${originPage}.html#oauth_code=${encodeURIComponent(exchangeCode)}`);
+  } catch (err) {
+    logger.error('Google OAuth callback error:', err);
+    const errorCode = err.statusCode === 403 ? 'account_disabled' : 'google_failed';
+    return res.redirect(`/pages/${originPage}.html?auth_error=${errorCode}`);
+  }
+};
+
+exports.googleExchange = async (req, res) => {
+  try {
+    const code = req.body?.code;
+    const payload = googleAuthService.consumeExchangeCode(code);
+    if (!payload) {
+      return res.status(401).json({ success: false, message: 'Google sign-in session expired. Please try again.' });
+    }
+    return res.json({
+      success: true,
+      message: payload.isNewUser ? 'Registration successful' : 'Login successful',
+      token: payload.accessToken,
+      accessToken: payload.accessToken,
+      refreshToken: payload.refreshToken,
+      user: payload.user,
+      isNewUser: payload.isNewUser,
+      data: {
+        user: payload.user,
+        accessToken: payload.accessToken,
+        refreshToken: payload.refreshToken,
+        isNewUser: payload.isNewUser
+      }
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Unable to complete Google Sign-In.' });
   }
 };

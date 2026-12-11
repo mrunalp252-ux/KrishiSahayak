@@ -19,6 +19,7 @@ const errorHandler = require('./middleware/errorHandler');
 const sanitize = require('./middleware/sanitize');
 const logger = require('./utils/logger');
 const bootstrap = require('./utils/bootstrap');
+const ttsService = require('./services/ttsService');
 
 // Connect to Database and initialize bootstrap
 if (process.env.NODE_ENV !== 'test') {
@@ -90,6 +91,10 @@ app.get('/health', (req, res) => {
       weather: {
         provider: 'open-meteo',
         keyless: true
+      },
+      tts: {
+        provider: 'google-cloud-tts',
+        configured: ttsService.isConfigured()
       }
     },
     version: appConfig.appVersion,
