@@ -207,5 +207,110 @@ describe('AI Assistant Configuration & Endpoints', () => {
         else process.env.GEMINI_API_KEY = oldKey;
       }
     });
+
+    it('should enforce zero-cost protection by keeping OpenAI fallback disabled by default', async () => {
+      const oldGemini = process.env.GEMINI_API_KEY;
+      const oldOpenAI = process.env.OPENAI_API_KEY;
+      const oldEnabled = process.env.OPENAI_FALLBACK_ENABLED;
+
+      process.env.GEMINI_API_KEY = 'fake-gemini-key';
+      process.env.OPENAI_API_KEY = 'sk-proj-fake-key-for-test';
+      delete process.env.OPENAI_FALLBACK_ENABLED;
+
+      expect(aiService.isOpenAIFallbackEnabled()).toBe(false);
+
+      const postSpy = jest.spyOn(axios, 'post').mockRejectedValue({
+        response: { status: 429, data: { error: { message: 'Gemini quota exceeded' } } }
+      });
+      const openAISpy = jest.spyOn(aiService, '_chatOpenAI');
+
+      try {
+        await expect(aiService.chat([{ role: 'user', content: 'Hello' }], { language: 'en' })).rejects.toThrow();
+        expect(openAISpy).not.toHaveBeenCalled();
+      } finally {
+        postSpy.mockRestore();
+        openAISpy.mockRestore();
+        if (oldGemini === undefined) delete process.env.GEMINI_API_KEY;
+        else process.env.GEMINI_API_KEY = oldGemini;
+        if (oldOpenAI === undefined) delete process.env.OPENAI_API_KEY;
+        else process.env.OPENAI_API_KEY = oldOpenAI;
+        if (oldEnabled === undefined) delete process.env.OPENAI_FALLBACK_ENABLED;
+        else process.env.OPENAI_FALLBACK_ENABLED = oldEnabled;
+      }
+    });
+
+    it('should automatically fall back to OpenAI when Gemini fails and fallback is enabled, preserving language & context', async () => {
+      const oldGemini = process.env.GEMINI_API_KEY;
+      const oldOpenAI = process.env.OPENAI_API_KEY;
+      const oldEnabled = process.env.OPENAI_FALLBACK_ENABLED;
+
+      process.env.GEMINI_API_KEY = 'fake-gemini-key';
+      process.env.OPENAI_API_KEY = 'sk-proj-fake-key-for-test';
+      process.env.OPENAI_FALLBACK_ENABLED = 'true';
+      aiService._openAICooldownUntil = 0;
+
+      const postSpy = jest.spyOn(axios, 'post').mockRejectedValue({
+        response: { status: 503, data: { error: { message: 'Gemini overloaded' } } }
+      });
+
+      const createMock = jest.fn().mockResolvedValue({
+        choices: [{ message: { content: 'कापसासाठी संतुलित खत वापरा.' } }]
+      });
+      const clientSpy = jest.spyOn(aiService, '_getOpenAIClient').mockReturnValue({
+        chat: { completions: { create: createMock } }
+      });
+
+      try {
+        const reply = await aiService.chat(
+          [{ role: 'user', content: 'कापसासाठी खत कोणते?' }],
+          { language: 'mr' }
+        );
+        expect(reply).toBe('कापसासाठी संतुलित खत वापरा.');
+        expect(createMock).toHaveBeenCalledTimes(1);
+        const callArgs = createMock.mock.calls[0][0];
+        expect(callArgs.messages[0].content).toContain('Marathi');
+        expect(callArgs.messages[1].content).toBe('कापसासाठी खत कोणते?');
+      } finally {
+        postSpy.mockRestore();
+        clientSpy.mockRestore();
+        aiService._openAICooldownUntil = 0;
+        if (oldGemini === undefined) delete process.env.GEMINI_API_KEY;
+        else process.env.GEMINI_API_KEY = oldGemini;
+        if (oldOpenAI === undefined) delete process.env.OPENAI_API_KEY;
+        else process.env.OPENAI_API_KEY = oldOpenAI;
+        if (oldEnabled === undefined) delete process.env.OPENAI_FALLBACK_ENABLED;
+        else process.env.OPENAI_FALLBACK_ENABLED = oldEnabled;
+      }
+    });
+
+    it('should deduplicate identical concurrent chat calls and sanitize OpenAI secrets', async () => {
+      const oldGemini = process.env.GEMINI_API_KEY;
+      const oldOpenAI = process.env.OPENAI_API_KEY;
+      process.env.GEMINI_API_KEY = 'fake-gemini-key';
+      process.env.OPENAI_API_KEY = 'sk-proj-secret-value-12345';
+
+      let resolvePost;
+      const postSpy = jest.spyOn(axios, 'post').mockImplementation(() => new Promise(resolve => {
+        resolvePost = resolve;
+      }));
+
+      try {
+        const p1 = aiService.chat([{ role: 'user', content: 'Duplicate test?' }], { language: 'en' });
+        const p2 = aiService.chat([{ role: 'user', content: 'Duplicate test?' }], { language: 'en' });
+        resolvePost({ data: { candidates: [{ content: { parts: [{ text: 'Single upstream call' }] } }] } });
+
+        const [r1, r2] = await Promise.all([p1, p2]);
+        expect(r1).toBe('Single upstream call');
+        expect(r2).toBe('Single upstream call');
+        expect(postSpy).toHaveBeenCalledTimes(1);
+        expect(aiService._sanitize('Error with sk-proj-secret-value-12345')).toBe('Error with [REDACTED_SECRET]');
+      } finally {
+        postSpy.mockRestore();
+        if (oldGemini === undefined) delete process.env.GEMINI_API_KEY;
+        else process.env.GEMINI_API_KEY = oldGemini;
+        if (oldOpenAI === undefined) delete process.env.OPENAI_API_KEY;
+        else process.env.OPENAI_API_KEY = oldOpenAI;
+      }
+    });
   });
 });

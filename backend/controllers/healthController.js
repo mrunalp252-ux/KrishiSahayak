@@ -17,7 +17,13 @@ exports.check = async (req, res) => {
       ai: {
         configured: aiService.isConfigured(),
         provider: aiService.getProvider(),
-        model: aiService.getModel()
+        model: aiService.getModel(),
+        secondaryFallback: {
+          provider: 'openai',
+          enabled: aiService.isOpenAIFallbackEnabled(),
+          configured: Boolean(aiService.getOpenAIApiKey()),
+          model: aiService.getOpenAIModel()
+        }
       },
       plantHealth: {
         configured: aiService.isVisionConfigured(),

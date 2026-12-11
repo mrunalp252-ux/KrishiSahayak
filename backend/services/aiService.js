@@ -1,5 +1,7 @@
 const axios = require('axios');
+const crypto = require('crypto');
 const fs = require('fs');
+const OpenAI = require('openai');
 const logger = require('../utils/logger');
 
 class AIService {
@@ -20,6 +22,8 @@ CRITICAL AGRICULTURAL SAFETY & CHEMICAL DIRECTIVES:
 RESPONSE STYLE:
 - Be direct and practical; skip filler greetings and repetitive introductions.
 - Give short, clear answers (3-5 concise points or a short paragraph) for simple questions, and structured step-by-step advice only for complex farming problems.`;
+    this._inFlightChats = new Map();
+    this._openAICooldownUntil = 0;
   }
 
   getProvider() {
@@ -53,6 +57,36 @@ RESPONSE STYLE:
     return !!this.getApiKey();
   }
 
+  getOpenAIApiKey() {
+    return (process.env.OPENAI_API_KEY || '').trim();
+  }
+
+  getOpenAIModel() {
+    return (process.env.OPENAI_MODEL || 'gpt-4o-mini').trim();
+  }
+
+  isOpenAIFallbackEnabled() {
+    const enabled = String(process.env.OPENAI_FALLBACK_ENABLED || 'false').trim().toLowerCase() === 'true';
+    return enabled && Boolean(this.getOpenAIApiKey()) && Date.now() >= this._openAICooldownUntil;
+  }
+
+  _shouldFallbackToOpenAI(err) {
+    if (!err) return false;
+    const status = err.response?.status || err.status;
+    if ([429, 500, 502, 503, 504].includes(status)) return true;
+    if (['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED'].includes(err.code)) return true;
+    const msg = String(err.message || '').toLowerCase();
+    return msg.includes('timed out') || msg.includes('quota') || msg.includes('rate limit') || msg.includes('temporarily busy') || msg.includes('temporarily unavailable');
+  }
+
+  _getOpenAIClient(apiKey) {
+    return new OpenAI({
+      apiKey,
+      timeout: Number(process.env.AI_CHAT_TIMEOUT_MS) || 25000,
+      maxRetries: 1
+    });
+  }
+
   getModel() {
     const provider = this.getProvider();
     if (provider === 'gemini') {
@@ -80,14 +114,46 @@ RESPONSE STYLE:
       throw new Error('AI service is not configured. Please set AI_API_KEY in environment variables.');
     }
 
-    const provider = this.getProvider();
-    try {
-      if (provider === 'gemini') return await this._chatGemini(messages.slice(-6), options);
-      if (provider === 'openai') return await this._chatOpenAI(messages.slice(-6), options);
-      throw new Error(`Unsupported AI provider: ${provider}. Supported providers are 'gemini' and 'openai'.`);
-    } finally {
-      logger.info(`AI provider=${provider} operation=chat durationMs=${Date.now() - startedAt}`);
+    const recentMessages = messages.slice(-6);
+    const dedupeKey = !options.signal
+      ? crypto.createHash('sha256').update(JSON.stringify({ m: recentMessages, l: options.language || 'en', p: this.getProvider() })).digest('hex')
+      : null;
+
+    if (dedupeKey && this._inFlightChats.has(dedupeKey)) {
+      return this._inFlightChats.get(dedupeKey);
     }
+
+    const runChat = async () => {
+      const provider = this.getProvider();
+      let activeProvider = provider;
+      let usedFallback = false;
+      try {
+        if (provider === 'gemini') {
+          try {
+            return await this._chatGemini(recentMessages, options);
+          } catch (geminiErr) {
+            if (this._shouldFallbackToOpenAI(geminiErr) && this.isOpenAIFallbackEnabled()) {
+              usedFallback = true;
+              activeProvider = 'openai';
+              logger.warn(`AI fallback: primary=gemini failed (${this._sanitizeErrorMessage(geminiErr.message)}), switching to secondary=openai`);
+              return await this._chatOpenAI(recentMessages, options);
+            }
+            throw geminiErr;
+          }
+        }
+        if (provider === 'openai') return await this._chatOpenAI(recentMessages, options);
+        throw new Error(`Unsupported AI provider: ${provider}. Supported providers are 'gemini' and 'openai'.`);
+      } finally {
+        logger.info(`AI provider=${activeProvider} operation=chat fallback=${usedFallback} durationMs=${Date.now() - startedAt}`);
+      }
+    };
+
+    const promise = runChat();
+    if (dedupeKey) {
+      this._inFlightChats.set(dedupeKey, promise);
+      promise.catch(() => {}).finally(() => this._inFlightChats.delete(dedupeKey));
+    }
+    return promise;
   }
 
   async transcribeAudio(audioBuffer, mimeType, language = 'en') {
@@ -273,7 +339,7 @@ RESPONSE STYLE:
           response.data.on('error', reject);
         });
 
-        logger.info(`AI provider=gemini operation=chatStream durationMs=${Date.now() - startedAt}`);
+        logger.info(`AI provider=gemini operation=chatStream fallback=false durationMs=${Date.now() - startedAt}`);
         return accumulated.trim();
       } catch (err) {
         if (options.signal?.aborted) throw err;
@@ -282,46 +348,94 @@ RESPONSE STYLE:
           logger.warn(`Gemini stream ${fallbackModels[attempt - 1]} returned ${err.response.status}. Retrying with ${model}...`);
           continue;
         }
-        this._handleApiError('Gemini', err);
+        try {
+          this._handleApiError('Gemini', err);
+        } catch (handledErr) {
+          if (!emittedAny && this._shouldFallbackToOpenAI(handledErr) && this.isOpenAIFallbackEnabled()) {
+            logger.warn(`AI stream fallback: primary=gemini failed (${this._sanitizeErrorMessage(handledErr.message)}), switching to secondary=openai`);
+            const fallbackReply = await this._chatStreamOpenAI(messages.slice(-6), options, onChunk);
+            logger.info(`AI provider=openai operation=chatStream fallback=true durationMs=${Date.now() - startedAt}`);
+            return fallbackReply;
+          }
+          throw handledErr;
+        }
       }
     }
     return accumulated.trim();
   }
 
+  _sanitizeErrorMessage(msg) {
+    return this._sanitize(msg || '');
+  }
+
   async _chatOpenAI(messages, options = {}) {
-    const apiKey = this.getApiKey();
+    const apiKey = this.getOpenAIApiKey() || this.getApiKey();
     const languageNote = this._getLanguageInstruction(options.language);
-    const endpoint = this.getApiEndpoint();
-    const model = this.getModel();
+    const model = this.getOpenAIModel();
+    const client = this._getOpenAIClient(apiKey);
 
     try {
-      const response = await axios.post(
-        endpoint,
-        {
-          model,
-          messages: [
-            { role: 'system', content: this.systemInstruction + languageNote },
-            ...messages.map(m => ({
-              role: m.role === 'assistant' ? 'assistant' : 'user',
-              content: m.content
-            }))
-          ],
-          max_tokens: 1000
-        },
-        {
-          headers: {
-            'Authorization': `Bearer ${apiKey}`,
-            'Content-Type': 'application/json'
-          },
-          timeout: Number(process.env.AI_CHAT_TIMEOUT_MS) || 25000
-        }
-      );
-      
-      if (response.data?.choices?.[0]?.message?.content) {
-        return response.data.choices[0].message.content.trim();
-      }
+      const response = await client.chat.completions.create({
+        model,
+        messages: [
+          { role: 'system', content: this.systemInstruction + languageNote },
+          ...messages.map(m => ({
+            role: m.role === 'assistant' ? 'assistant' : 'user',
+            content: m.content
+          }))
+        ],
+        max_tokens: 560,
+        temperature: 0.5
+      }, options.signal ? { signal: options.signal } : undefined);
+
+      const content = response?.choices?.[0]?.message?.content;
+      if (content) return content.trim();
       throw new Error('Invalid response structure from OpenAI API');
     } catch (err) {
+      const status = err.status || err.response?.status;
+      if ([401, 403, 429].includes(status)) {
+        this._openAICooldownUntil = Date.now() + 15 * 60 * 1000;
+      }
+      this._handleApiError('OpenAI', err);
+    }
+  }
+
+  async _chatStreamOpenAI(messages, options = {}, onChunk = () => {}) {
+    const apiKey = this.getOpenAIApiKey() || this.getApiKey();
+    const languageNote = this._getLanguageInstruction(options.language);
+    const model = this.getOpenAIModel();
+    const client = this._getOpenAIClient(apiKey);
+
+    try {
+      const stream = await client.chat.completions.create({
+        model,
+        messages: [
+          { role: 'system', content: this.systemInstruction + languageNote },
+          ...messages.map(m => ({
+            role: m.role === 'assistant' ? 'assistant' : 'user',
+            content: m.content
+          }))
+        ],
+        max_tokens: 560,
+        temperature: 0.5,
+        stream: true
+      }, options.signal ? { signal: options.signal } : undefined);
+
+      let accumulated = '';
+      for await (const chunk of stream) {
+        if (options.signal?.aborted) break;
+        const delta = chunk?.choices?.[0]?.delta?.content;
+        if (delta) {
+          accumulated += delta;
+          onChunk(delta);
+        }
+      }
+      return accumulated.trim();
+    } catch (err) {
+      const status = err.status || err.response?.status;
+      if ([401, 403, 429].includes(status)) {
+        this._openAICooldownUntil = Date.now() + 15 * 60 * 1000;
+      }
       this._handleApiError('OpenAI', err);
     }
   }
@@ -527,20 +641,21 @@ Return a STRICT, RAW JSON object with EXACTLY these keys:
   }
 
   _handleApiError(provider, err) {
-    const rawError = err.response?.data?.error?.message || err.response?.data || err.message || '';
+    const status = err.status || err.response?.status;
+    const rawError = err.response?.data?.error?.message || err.response?.data || err.error?.message || err.message || '';
     const safeError = this._sanitize(rawError);
     logger.error(`${provider} API error: ${safeError}`);
 
-    if (err.code === 'ECONNABORTED' || (err.message && err.message.includes('timeout'))) {
+    if (err.code === 'ECONNABORTED' || err.name === 'APIConnectionTimeoutError' || (err.message && err.message.includes('timeout'))) {
       throw new Error('AI service request timed out. Please try again.');
     }
-    if (err.response?.status === 429) {
+    if (status === 429) {
       throw new Error('AI service quota limit reached or rate limited. Please try again in a moment.');
     }
-    if (err.response?.status === 503) {
+    if (status === 503) {
       throw new Error('AI service is temporarily busy due to high demand. Please try again in a moment.');
     }
-    if (err.response?.status === 401 || err.response?.status === 403) {
+    if (status === 401 || status === 403) {
       throw new Error('AI service authentication failed. Please verify the configured API key.');
     }
     throw new Error('AI service temporarily unavailable. Please try again later.');
